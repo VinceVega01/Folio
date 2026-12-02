@@ -159,7 +159,7 @@ public enum ExportService {
     public static func makeJSONBackup(books: [Book], seriesMeta: [SeriesMeta]) throws -> Data {
         let payload = FolioBackupPayload(
             exportedAt: Date(),
-            appVersion: "1.4.1",
+            appVersion: "1.4.2",
             books: books,
             seriesMeta: seriesMeta
         )

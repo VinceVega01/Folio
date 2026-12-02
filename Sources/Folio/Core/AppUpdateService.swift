@@ -55,14 +55,14 @@ public enum AppUpdateService {
     public static let repositoryURL = URL(string: "https://github.com/\(githubOwner)/\(githubRepo)")!
     public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(githubOwner)/\(githubRepo)/releases/latest")!
 
-    /// Current app version from Info.plist (with fallback for `swift run` / unit tests).
-    public static var currentVersion: String {
+    /// Captured once at process launch so in-place bundle replacements cannot confuse the running version.
+    public static let currentVersion: String = {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
            !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return normalizedVersion(v)
         }
-        return "1.4.1"
-    }
+        return "1.4.2"
+    }()
 
     /// Strips leading `v`/`V` and trims whitespace.
     public static func normalizedVersion(_ raw: String) -> String {
@@ -73,7 +73,7 @@ public enum AppUpdateService {
         return trimmed
     }
 
-    /// Compares semantic version strings like `"1.4.0"` vs `"1.3.1"` or `"1.10.0"` vs `"1.9.9"`.
+    /// Compares semantic version strings like `"1.4.2"` vs `"1.4.1"` or `"1.10.0"` vs `"1.9.9"`.
     public static func isVersion(_ remote: String, newerThan local: String) -> Bool {
         let rParts = versionComponents(remote)
         let lParts = versionComponents(local)
@@ -103,6 +103,7 @@ public enum AppUpdateService {
     public static func checkLatestRelease(currentVersion: String = AppUpdateService.currentVersion) async -> UpdateCheckOutcome {
         var request = URLRequest(url: latestReleaseAPIURL)
         request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Folio/\(currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
 
@@ -188,8 +189,9 @@ public enum AppUpdateService {
 
     // MARK: - Download & In-Place macOS App Update
 
-    /// Downloads the release `.zip`, extracts `Folio.app`, stages a safe detached swap script,
-    /// and restarts Folio into the new version.
+    /// Downloads the release `.zip` at native speed, extracts `Folio.app`, stages a detached
+    /// swap-and-relaunch script, cleanly exits the running app (even while a sheet is open),
+    /// replaces `Folio.app`, and launches the updated version.
     public static func downloadAndInstall(
         release: AppReleaseInfo,
         onStatus: @escaping @Sendable (String, Double?) -> Void
@@ -212,51 +214,15 @@ public enum AppUpdateService {
         let extractDir = stagingDir.appendingPathComponent("extracted", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
 
-        // 1. Stream download with progress
+        // 1. Native fast download with progress
         onStatus("Lade Folio \(release.tagName) herunter …", 0.0)
-
-        var req = URLRequest(url: downloadURL)
-        req.timeoutInterval = 120
-        req.setValue("Folio/\(currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
-
-        let (asyncBytes, response) = try await URLSession.shared.bytes(for: req)
-        guard let http = response as? HTTPURLResponse else {
-            throw AppUpdateError.invalidHTTPStatus(0)
+        try await downloadFile(
+            from: downloadURL,
+            to: zipURL,
+            expectedBytesHint: release.assetSizeBytes
+        ) { fraction in
+            onStatus("Lade Folio \(release.tagName) herunter …", fraction)
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw AppUpdateError.invalidHTTPStatus(http.statusCode)
-        }
-
-        let expectedBytes = http.expectedContentLength > 0 ? http.expectedContentLength : (release.assetSizeBytes ?? -1)
-        fm.createFile(atPath: zipURL.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: zipURL)
-        defer { try? handle.close() }
-
-        var buffer = Data()
-        buffer.reserveCapacity(65_536)
-        var receivedBytes: Int64 = 0
-        var lastReportedFraction: Double = -1
-
-        for try await byte in asyncBytes {
-            buffer.append(byte)
-            if buffer.count >= 65_536 {
-                handle.write(buffer)
-                receivedBytes += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                if expectedBytes > 0 {
-                    let fraction = min(0.99, Double(receivedBytes) / Double(expectedBytes))
-                    if fraction - lastReportedFraction >= 0.02 {
-                        lastReportedFraction = fraction
-                        onStatus("Lade Folio \(release.tagName) herunter …", fraction)
-                    }
-                }
-            }
-        }
-        if !buffer.isEmpty {
-            handle.write(buffer)
-            receivedBytes += Int64(buffer.count)
-        }
-        try handle.close()
 
         // 2. Extract archive via ditto (preserves macOS app bundle metadata & permissions)
         onStatus("Entpacke Update …", nil)
@@ -286,12 +252,21 @@ public enum AppUpdateService {
         STAGING_DIR=\(shellQuote(stagingDir.path))
         BACKUP_APP="${DST_APP}.folio-backup-${OLD_PID}"
 
-        for _ in $(seq 1 60); do
+        # Wait cleanly for Folio to exit (up to 6s), then force-stop if a modal sheet held it open
+        for _ in $(seq 1 24); do
             if ! kill -0 "${OLD_PID}" 2>/dev/null; then
                 break
             fi
             sleep 0.25
         done
+        if kill -0 "${OLD_PID}" 2>/dev/null; then
+            kill -TERM "${OLD_PID}" 2>/dev/null || true
+            sleep 0.6
+        fi
+        if kill -0 "${OLD_PID}" 2>/dev/null; then
+            kill -KILL "${OLD_PID}" 2>/dev/null || true
+            sleep 0.4
+        fi
 
         if [[ -d "${DST_APP}" ]]; then
             mv "${DST_APP}" "${BACKUP_APP}"
@@ -300,7 +275,8 @@ public enum AppUpdateService {
         if /usr/bin/ditto "${SRC_APP}" "${DST_APP}"; then
             /usr/bin/xattr -dr com.apple.quarantine "${DST_APP}" 2>/dev/null || true
             rm -rf "${BACKUP_APP}" "${STAGING_DIR}"
-            /usr/bin/open -a "${DST_APP}"
+            sleep 0.3
+            /usr/bin/open -n "${DST_APP}"
         else
             rm -rf "${DST_APP}" 2>/dev/null || true
             if [[ -d "${BACKUP_APP}" ]]; then
@@ -313,6 +289,7 @@ public enum AppUpdateService {
         try Data(script.utf8).write(to: updaterScriptURL, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: updaterScriptURL.path)
 
+        // Launch fully detached from Folio's session via `nohup`
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
         launcher.arguments = ["/bin/bash", updaterScriptURL.path]
@@ -321,18 +298,50 @@ public enum AppUpdateService {
         launcher.standardInput = FileHandle.nullDevice
         try launcher.run()
 
-        // Gracefully quit current instance so the detached script replaces & relaunches Folio
+        // IMPORTANT: On macOS AppKit, `NSApp.terminate(nil)` is blocked while a SwiftUI `.sheet` is open!
+        // Close all sheets/windows first and exit cleanly so the detached script immediately swaps & relaunches.
         await MainActor.run {
-            NSApp.terminate(nil)
+            for window in NSApp.windows {
+                for sheet in window.sheets {
+                    window.endSheet(sheet)
+                }
+                window.orderOut(nil)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                exit(0)
+            }
         }
+    }
+
+    private static func downloadFile(
+        from url: URL,
+        to destinationURL: URL,
+        expectedBytesHint: Int64?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        let delegate = FileDownloadDelegate(
+            destinationURL: destinationURL,
+            expectedBytesHint: expectedBytesHint,
+            onProgress: onProgress
+        )
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 180
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: url)
+        req.setValue("Folio/\(currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
+
+        try await delegate.start(request: req, in: session)
     }
 
     private static func resolveInstallTargetURL() -> URL {
         let current = Bundle.main.bundleURL
-        if current.pathExtension == "app" && current.path.hasPrefix("/Applications/") {
-            return current
-        }
-        if current.pathExtension == "app" && FileManager.default.isWritableFile(atPath: current.deletingLastPathComponent().path) {
+        let path = current.path
+        if current.pathExtension == "app",
+           !path.contains("AppTranslocation"),
+           FileManager.default.isWritableFile(atPath: current.deletingLastPathComponent().path) {
             return current
         }
         return URL(fileURLWithPath: "/Applications/Folio.app", isDirectory: true)
@@ -389,5 +398,78 @@ public enum AppUpdateService {
 
     private static func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
+// MARK: - Fast Native URLSession Download Delegate
+
+private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destinationURL: URL
+    private let expectedBytesHint: Int64?
+    private let onProgress: @Sendable (Double) -> Void
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var lastFraction: Double = -1
+    private var moveError: Error?
+
+    init(destinationURL: URL, expectedBytesHint: Int64?, onProgress: @escaping @Sendable (Double) -> Void) {
+        self.destinationURL = destinationURL
+        self.expectedBytesHint = expectedBytesHint
+        self.onProgress = onProgress
+    }
+
+    func start(request: URLRequest, in session: URLSession) async throws {
+        try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            let task = session.downloadTask(with: request)
+            task.resume()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (expectedBytesHint ?? -1)
+        guard total > 0 else { return }
+        let fraction = min(0.99, Double(totalBytesWritten) / Double(total))
+        if fraction - lastFraction >= 0.02 {
+            lastFraction = fraction
+            onProgress(fraction)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        if let http = downloadTask.response as? HTTPURLResponse,
+           !(200...299).contains(http.statusCode) {
+            moveError = AppUpdateError.invalidHTTPStatus(http.statusCode)
+            return
+        }
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destinationURL.path) {
+                try fm.removeItem(at: destinationURL)
+            }
+            try fm.moveItem(at: location, to: destinationURL)
+            onProgress(1.0)
+        } catch {
+            moveError = error
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let cont = continuation else { return }
+        continuation = nil
+        if let err = error ?? moveError {
+            cont.resume(throwing: err)
+        } else {
+            cont.resume()
+        }
     }
 }
