@@ -4,9 +4,9 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Folio"
 BUNDLE_ID="io.github.vincevega01.folio"
-VERSION="1.4.2"
-BUILD_NUMBER="10402"
-TARGET_APP="/Applications/${APP_NAME}.app"
+VERSION="1.4.3"
+BUILD_NUMBER="10403"
+TARGET_APP="${TARGET_APP:-/Applications/${APP_NAME}.app}"
 TMP_ICONSET="${PROJECT_DIR}/.build/AppIcon.iconset"
 TMP_ICNS="${PROJECT_DIR}/.build/AppIcon.icns"
 

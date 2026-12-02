@@ -61,7 +61,7 @@ public enum AppUpdateService {
            !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return normalizedVersion(v)
         }
-        return "1.4.2"
+        return "1.4.3"
     }()
 
     /// Strips leading `v`/`V` and trims whitespace.
