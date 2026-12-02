@@ -145,6 +145,16 @@ struct HelpView: View {
                         }
                         Spacer()
                         Button {
+                            if let url = URL(string: "https://t.me/Vince_Vega01") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        } label: {
+                            Label("Feedback", systemImage: "paperplane")
+                        }
+                        .buttonStyle(.bordered)
+                        .help("Feedback oder Fragen über Telegram senden")
+
+                        Button {
                             NSWorkspace.shared.open(AppUpdateService.repositoryURL)
                         } label: {
                             Label("GitHub", systemImage: "safari")

@@ -37,6 +37,14 @@ Deine komplette Bücherliste und alle Buchcover bleiben **ausschließlich auf de
 
 ---
 
+## Feedback & Fragen
+
+Du hast einen Fehler gefunden, eine Idee oder Feedback zu Folio? Schreib mir gerne direkt über Telegram:
+
+👉 **https://t.me/Vince_Vega01**
+
+---
+
 ## Lizenz
 
 [MIT-Lizenz](LICENSE)
