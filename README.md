@@ -1,57 +1,42 @@
 # Folio
 
-**Natives macOS-Bücher- & Manga-Inventar** (SwiftUI / SQLite3) mit Barcode-Scanner-Unterstützung, automatischer Reihen- & Lückenerkennung sowie Tabellen-Export für Apple Numbers, LibreOffice (`.ods`) und CSV.
+**Deine einfache Bücher- & Manga-Verwaltung für den Mac** — Bücher scannen, fehlende Bände sofort erkennen und deine Sammlung übersichtlich als Tabelle speichern.
 
-> **Disclaimer:** Folio ist ein privates **Hobbyprojekt**, das **mithilfe von KI** erstellt wurde. Die App wird ohne Gewähr (*as-is*) bereitgestellt — regelmäßige JSON-Backups deiner Bibliothek werden empfohlen.
-
----
-
-## Installation (am einfachsten — macOS 14+ / Apple Silicon)
-
-1. **ZIP herunterladen:** Öffne das [**neueste Release**](https://github.com/VinceVega01/Folio/releases/latest) und lade dort unter **Assets** die Datei `Folio-vX.Y.Z-macOS-arm64.zip` herunter.
-2. **In „Programme“ schieben:** Entpacke die `.zip`-Datei per Doppelklick und ziehe **`Folio.app`** in deinen Ordner **Programme** (`/Applications`).
-3. **Starten:** Öffne Folio aus dem Programme-Ordner.
-   - Falls macOS beim allerersten Start wegen der fehlenden Apple-Notarisierung warnt, kannst du die App einmalig unter **Systemeinstellungen → Datenschutz & Sicherheit** (*„Dennoch öffnen“*) freigeben — oder alternativ im Terminal ausführen:
-     ```bash
-     xattr -dr com.apple.quarantine /Applications/Folio.app
-     ```
-   - Danach startet Folio immer direkt per Doppelklick, und künftige Updates lassen sich auf Wunsch mit einem Klick direkt in der App installieren.
+> **Hinweis:** Folio ist ein privates **Hobbyprojekt**, das **mithilfe von KI** erstellt wurde. Die App ist kostenlos und ohne Gewähr — erstelle dir am besten ab und zu eine Sicherungskopie deiner Sammlung.
 
 ---
 
-## Funktionen
+## So installierst du Folio (in 3 Schritten)
 
-- **Schnelles Barcode-Scannen (z. B. Inateck BCST-42):** Dauer-Scan-Modus (HID-Tastatur-Abfang ohne Klicken), akustisches Feedback, Duplikat-Schutz und Stapel-Import (`⌘I`) für den Offline-Speichermodus.
-- **Kostenlose Metadaten ohne Account/API-Key:** Automatischer Abruf über **Deutsche Nationalbibliothek (DNB)** → **Google Books** → **Open Library**, ergänzt durch **Wikidata** (Reihen & Bandnummern auch für Romane) und **AniList** (Gesamtbandzahlen für Mangas & Light Novels).
-- **Reihen-, Staffel- & Lückenerkennung:** Visuelle Band-Leiste (`1✓ 2✓ 3! 4✓`), Unterstützung für Sammelbände (`Band 1–3`), optionale Gesamtbände und eigene Einkaufsliste für fehlende Bände.
-- **9 Buchtypen:** Manga, Roman, Fantasy & Sci-Fi, Krimi & Thriller, Comic & Graphic Novel, Light Novel, Sachbuch & Ratgeber, Biografie & Geschichte, Sonstiges.
-- **Flexibler Export & Backup:**
-  - **Apple Numbers (`.numbers`, `⌘⇧E`)** & **LibreOffice-Tabelle (`.ods`, `⌘⌥E`)** mit jeweils 3 formatierten Tabellenblättern (*Inventar*, *Reihen & Lücken*, *Fehlende Bände*) — **optional inkl. eingebetteter Buchcover**.
-  - **CSV (`.csv`, `⌘E`)** — optional mit begleitendem Cover-Ordner.
-  - **JSON-Backup & Restore (`⌘⇧B`)** für vollständige Datensicherung.
-- **Automatische GitHub-Updates:** Prüft beim App-Start einmalig auf neue Releases auf GitHub, fragt vor dem Update nach und bietet zusätzlich einen manuellen **Update-Button** in der Toolbar, im App-Menü (*Folio → Nach Updates suchen …*) und unter *Hilfe*.
+1. **Herunterladen:** Öffne das [**neueste Release**](https://github.com/VinceVega01/Folio/releases/latest) und klicke ganz unten bei den Dateien auf die `.zip`-Datei (`Folio-…zip`).
+2. **In „Programme“ ziehen:** Mache einen Doppelklick auf die heruntergeladene `.zip`-Datei. Ziehe die entpackte App **Folio** einfach in deinen Ordner **Programme**.
+3. **Starten:** Öffne Folio per Doppelklick.
+   - Falls dein Mac beim allerersten Start eine Sicherheitsmeldung anzeigt, weil Folio aus dem Internet geladen wurde:
+     1. Schließe die Meldung.
+     2. Öffne auf deinem Mac die **Systemeinstellungen → Datenschutz & Sicherheit**.
+     3. Scrolle etwas nach unten und klicke bei Folio auf **„Dennoch öffnen“**.
+   - Das ist nur ein einziges Mal nötig. Danach startet Folio ganz normal per Doppelklick — und künftige Updates kann die App auf Wunsch direkt für dich installieren.
 
----
-
-## Datenschutz & Speicherort
-
-Alle Daten bleiben **lokal auf deinem Mac** unter `~/Library/Application Support/Folio/` (`folio.sqlite` + verkleinerte Cover in `covers/`). Netzwerkverbindungen erfolgen ausschließlich zum Abruf von Buch-Metadaten (DNB, Google Books, Open Library, Wikidata, AniList) sowie zur Update-Prüfung gegen GitHub Releases.
+*(Voraussetzung: Mac mit Apple-Chip ab macOS 14)*
 
 ---
 
-## Für Entwickler: Selbst bauen (ab macOS 14 & Xcode / Swift Toolchain)
+## Was Folio kann
 
-```bash
-git clone https://github.com/VinceVega01/Folio.git
-cd Folio
-swift test
-./scripts/build_app.sh
-```
+- **Bücher blitzschnell einscannen:** Scanne einfach den Barcode auf der Rückseite mit einem Handscanner (z. B. Inateck BCST-42) — Folio sucht Titel, Autor, Verlag, Seitenzahl, Buchtyp und Cover automatisch heraus. Du kannst auch erst offline am Regal scannen und danach alle Bücher auf einmal einfügen.
+- **Reihen & fehlende Bände sofort sehen:** Folio ordnet deine Mangas und Buchreihen automatisch nach Bandnummern, markiert fehlende Bände dazwischen (und offene Folgebände) und erstellt dir auf Knopfdruck eine Einkaufsliste. Auch Sammelbände (z. B. *Band 1–3*) werden automatisch richtig gezählt.
+- **Klare Kategorien:** Deine Sammlung wird automatisch in 9 Bereiche sortiert: Manga, Roman, Fantasy & Sci-Fi, Krimi & Thriller, Comic, Light Novel, Sachbuch, Biografie und Sonstiges.
+- **Als Tabelle exportieren (optional mit Buchcovern):** Speichere deine Sammlung jederzeit als fertige Tabelle für **Apple Numbers**, **LibreOffice** oder als einfache **CSV-Datei** — auf Wunsch direkt mit allen Buchcovern.
+- **Sicherungskopie & einfache Updates:** Du kannst deine Sammlung jederzeit als Sicherungskopie speichern und wiederherstellen. Beim Start schaut Folio kurz nach, ob es eine neue Version gibt, und fragt dich, ob du sie gleich installieren möchtest.
 
-Das Skript baut das native Release-Binary, generiert das App-Icon und installiert `Folio.app` direkt nach `/Applications/Folio.app`.
+---
+
+## Deine Daten bleiben auf deinem Mac
+
+Deine komplette Bücherliste und alle Buchcover bleiben **ausschließlich auf deinem eigenen Mac** — ohne Benutzerkonto, ohne Anmeldung und ohne Werbung. Eine Internetverbindung nutzt Folio nur, um beim Scannen Buchinfos und Cover zu finden sowie nach neuen App-Versionen zu schauen.
 
 ---
 
 ## Lizenz
 
-[MIT License](LICENSE)
+[MIT-Lizenz](LICENSE)
