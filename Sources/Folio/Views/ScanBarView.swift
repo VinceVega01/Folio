@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Always-accessible macOS scan bar + background HID keyboard burst detector for the Inateck BCST-42.
+/// Always-accessible macOS scan bar + background HID keyboard burst detector for standard barcode scanners.
 struct ScanBarView: View {
     @ObservedObject var vm: LibraryViewModel
     @FocusState private var isScanFieldFocused: Bool
@@ -32,14 +32,14 @@ struct ScanBarView: View {
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Im aktiven Scan-Modus fängt Folio Barcodes vom BCST-42 direkt ab, auch ohne ins Feld zu klicken.")
+                .help("Im aktiven Scan-Modus fängt Folio Barcodes deines Handscanners direkt ab, auch ohne ins Feld zu klicken.")
 
                 // Direct ISBN / Barcode input field
                 HStack(spacing: 6) {
                     Image(systemName: "barcode")
                         .foregroundStyle(.secondary)
                         .font(.system(size: 13))
-                    TextField("ISBN scannen (BCST-42) oder eintippen & Enter …", text: $vm.scanInputText)
+                    TextField("ISBN scannen oder eintippen & Enter …", text: $vm.scanInputText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, design: .monospaced))
                         .focused($isScanFieldFocused)
@@ -101,7 +101,7 @@ struct ScanBarView: View {
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered)
-                .help("Mehrere ISBNs auf einmal importieren (z. B. aus dem BCST-42 Speicher-Modus)")
+                .help("Mehrere ISBNs auf einmal importieren (z. B. aus dem Speicher-Modus deines Scanners oder einer Textliste)")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -190,7 +190,7 @@ struct ScanBarView: View {
     }
 }
 
-/// Captures rapid HID keyboard bursts from the Inateck BCST-42 whenever the user is NOT actively typing in a TextField.
+/// Captures rapid HID keyboard bursts from standard barcode scanners whenever the user is NOT actively typing in a TextField.
 struct ScannerHIDInterceptor: NSViewRepresentable {
     var isArmed: Bool
     var onBarcodeScanned: (String) -> Void

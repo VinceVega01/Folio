@@ -44,7 +44,7 @@ struct FolioApp: App {
                 }
                 .keyboardShortcut("n", modifiers: .command)
 
-                Button("Stapel-Import (BCST-42) …") {
+                Button("Stapel-Import (Scanner & Listen) …") {
                     vm.isShowingBatchImport = true
                 }
                 .keyboardShortcut("i", modifiers: .command)

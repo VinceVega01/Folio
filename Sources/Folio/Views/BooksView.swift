@@ -21,6 +21,9 @@ struct BooksView: View {
                             BookGridCard(book: book, database: vm.database) {
                                 vm.editingBook = book
                             }
+                            .draggable(LibraryViewModel.dragPayload(forBookID: book.id)) {
+                                bookDragPreview(for: book)
+                            }
                             .contextMenu {
                                 bookContextMenu(for: book)
                             }
@@ -35,6 +38,9 @@ struct BooksView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 vm.editingBook = book
+                            }
+                            .draggable(LibraryViewModel.dragPayload(forBookID: book.id)) {
+                                bookDragPreview(for: book)
                             }
                             .contextMenu {
                                 bookContextMenu(for: book)
@@ -68,6 +74,22 @@ struct BooksView: View {
             Label("Bearbeiten …", systemImage: "pencil")
         }
 
+        Menu {
+            ForEach(vm.orderedBookTypes) { targetType in
+                Button {
+                    vm.moveBook(id: book.id, toType: targetType)
+                } label: {
+                    if book.bookType == targetType {
+                        Label(targetType.displayName, systemImage: "checkmark")
+                    } else {
+                        Label(targetType.displayName, systemImage: targetType.symbolName)
+                    }
+                }
+            }
+        } label: {
+            Label("Kategorie ändern", systemImage: "folder.badge.gearshape")
+        }
+
         if !book.isbn.isEmpty {
             Button {
                 vm.refreshMetadata(for: book)
@@ -88,6 +110,28 @@ struct BooksView: View {
         } label: {
             Label("Aus Inventar löschen", systemImage: "trash")
         }
+    }
+
+    private func bookDragPreview(for book: Book) -> some View {
+        HStack(spacing: 8) {
+            CoverImageView(book: book, database: vm.database, width: 28, height: 40, cornerRadius: 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(book.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                Text(book.bookType.displayName)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.4), lineWidth: 1)
+        )
+        .frame(maxWidth: 230)
     }
 
     private var emptyState: some View {
@@ -147,7 +191,7 @@ struct BooksView: View {
     private var emptyDescription: String {
         switch section {
         case .allBooks:
-            return "Scanne einfach mit deinem BCST-42 den ersten Barcode, tippe oben eine ISBN ein oder öffne den Stapel-Import."
+            return "Scanne einfach den ersten Buch-Barcode, suche oben rechts online nach Büchern (⌘K) oder tippe eine ISBN ein."
         case .needsReview:
             return "Aktuell warten keine gescannten Barcodes auf eine manuelle Prüfung."
         default:
@@ -164,11 +208,10 @@ private struct BookGridCard: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    CoverImageView(book: book, database: database, width: 132, height: 192, cornerRadius: 9)
-                        .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                CoverImageView(book: book, database: database, width: 132, height: 192, cornerRadius: 9)
+                    .frame(maxWidth: .infinity)
 
                     VStack(alignment: .trailing, spacing: 4) {
                         if let vol = book.compactVolumeLabel {
@@ -238,13 +281,13 @@ private struct BookGridCard: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(isHovered ? Color.primary.opacity(0.05) : Color.clear)
             )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.12)) {
-                isHovered = hovering
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+            .onHover { hovering in
+                withAnimation(.easeInOut(duration: 0.12)) {
+                    isHovered = hovering
+                }
             }
-        }
     }
 }
 

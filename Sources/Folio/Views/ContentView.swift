@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var vm: LibraryViewModel
+    @State private var dropTargetedBookType: BookType?
 
     var body: some View {
         NavigationSplitView {
@@ -96,15 +97,113 @@ struct ContentView: View {
                 }
             }
 
-            Section("Buchtypen") {
-                ForEach(BookType.allCases) { type in
+            Section {
+                ForEach(vm.orderedBookTypes) { type in
+                    let list = vm.orderedBookTypes
+                    let idx = list.firstIndex(of: type) ?? 0
                     sidebarRow(
                         title: type.displayName,
                         icon: type.symbolName,
                         count: vm.count(for: type),
                         tint: type.accentColor
                     )
+                    .padding(.vertical, 1)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(dropTargetedBookType == type ? type.accentColor.opacity(0.22) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                dropTargetedBookType == type ? type.accentColor.opacity(0.85) : Color.clear,
+                                lineWidth: 1.5
+                            )
+                    )
                     .tag(SidebarSection.bookType(type))
+                    .dropDestination(for: String.self) { items, _ in
+                        dropTargetedBookType = nil
+                        return vm.handleDroppedBookPayloads(items, into: type)
+                    } isTargeted: { targeted in
+                        if targeted {
+                            dropTargetedBookType = type
+                        } else if dropTargetedBookType == type {
+                            dropTargetedBookType = nil
+                        }
+                    }
+                    .contextMenu {
+                        Button {
+                            vm.moveBookType(type, direction: -1)
+                        } label: {
+                            Label("Nach oben schieben", systemImage: "arrow.up")
+                        }
+                        .disabled(idx == 0)
+
+                        Button {
+                            vm.moveBookType(type, direction: 1)
+                        } label: {
+                            Label("Nach unten schieben", systemImage: "arrow.down")
+                        }
+                        .disabled(idx >= list.count - 1)
+
+                        Divider()
+
+                        Menu("Buchtypen sortieren") {
+                            ForEach(BookTypeSortMode.allCases) { mode in
+                                Button {
+                                    vm.bookTypeSortMode = mode
+                                } label: {
+                                    if vm.bookTypeSortMode == mode {
+                                        Label(mode.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(mode.displayName)
+                                    }
+                                }
+                            }
+                        }
+
+                        if vm.bookTypeSortMode == .manual {
+                            Button("Reihenfolge zurücksetzen") {
+                                vm.resetBookTypeOrder()
+                            }
+                        }
+                    }
+                }
+                .onMove { offsets, destination in
+                    vm.moveBookTypes(fromOffsets: offsets, toOffset: destination)
+                }
+            } header: {
+                HStack(spacing: 4) {
+                    Text("Buchtypen")
+                    Spacer()
+                    Menu {
+                        ForEach(BookTypeSortMode.allCases) { mode in
+                            Button {
+                                vm.bookTypeSortMode = mode
+                            } label: {
+                                if vm.bookTypeSortMode == mode {
+                                    Label(mode.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(mode.displayName)
+                                }
+                            }
+                        }
+                        if vm.bookTypeSortMode == .manual {
+                            Divider()
+                            Button("Reihenfolge zurücksetzen") {
+                                vm.resetBookTypeOrder()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Buchtypen sortieren (oder direkt mit der Maus verschieben)")
                 }
             }
 

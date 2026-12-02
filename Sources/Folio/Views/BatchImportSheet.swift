@@ -14,9 +14,9 @@ struct BatchImportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Stapel-Import (BCST-42 Speicher-Modus & Listen)")
+                    Text("Stapel-Import (Scanner-Speicher & Listen)")
                         .font(.title3.weight(.bold))
-                    Text("Füge hier mehrere ISBNs ein oder übertrage alle gespeicherten Scans aus deinem Inateck BCST-42 direkt in dieses Feld.")
+                    Text("Füge hier mehrere ISBNs ein oder übertrage alle offline gespeicherten Scans aus deinem Handscanner direkt in dieses Feld.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }

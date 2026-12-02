@@ -643,4 +643,32 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(stats.newestYear, 2012)
         XCTAssertEqual(stats.coverPercent, 67)
     }
+
+    func testBookTypeSortingAndCustomOrderHealing() {
+        // 1. Alphabetical sort
+        let alpha = LibraryViewModel.orderedBookTypes(mode: .nameAsc, customOrder: [], counts: [:])
+        XCTAssertEqual(alpha.first, .biografieGeschichte)
+        XCTAssertEqual(alpha.count, BookType.allCases.count)
+
+        // 2. Count descending sort
+        let byCount = LibraryViewModel.orderedBookTypes(
+            mode: .countDesc,
+            customOrder: [],
+            counts: [.kinderbuch: 12, .manga: 5]
+        )
+        XCTAssertEqual(byCount[0], .kinderbuch)
+        XCTAssertEqual(byCount[1], .manga)
+
+        // 3. Custom order preserves drag order & heals any missing/new types
+        let healed = LibraryViewModel.normalizedBookTypeOrder(from: ["kinderbuch", "unknown_old", "roman", "kinderbuch"])
+        XCTAssertEqual(healed[0], .kinderbuch)
+        XCTAssertEqual(healed[1], .roman)
+        XCTAssertEqual(healed.count, BookType.allCases.count)
+
+        // 4. Book drag payload round-trip & safety prefix check
+        let id = UUID()
+        let payload = LibraryViewModel.dragPayload(forBookID: id)
+        XCTAssertEqual(LibraryViewModel.bookID(fromDragPayload: payload), id)
+        XCTAssertNil(LibraryViewModel.bookID(fromDragPayload: "random text"))
+    }
 }

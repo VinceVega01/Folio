@@ -54,6 +54,8 @@ public final class LibraryViewModel: ObservableObject {
         static let incrementOnDuplicate = "folio.pref.incrementOnDuplicate"
         static let exportIncludeCovers = "folio.pref.exportIncludeCovers"
         static let onlineSearchLanguage = "folio.pref.onlineSearchLanguage"
+        static let bookTypeSortMode = "folio.pref.bookTypeSortMode"
+        static let customBookTypeOrder = "folio.pref.customBookTypeOrder"
     }
 
     @Published public var books: [Book] = []
@@ -66,6 +68,14 @@ public final class LibraryViewModel: ObservableObject {
     }
     @Published public var displayMode: ViewDisplayMode {
         didSet { UserDefaults.standard.set(displayMode.rawValue, forKey: PrefKey.displayMode) }
+    }
+    @Published public var bookTypeSortMode: BookTypeSortMode {
+        didSet { UserDefaults.standard.set(bookTypeSortMode.rawValue, forKey: PrefKey.bookTypeSortMode) }
+    }
+    @Published public var customBookTypeOrder: [BookType] {
+        didSet {
+            UserDefaults.standard.set(customBookTypeOrder.map(\.rawValue), forKey: PrefKey.customBookTypeOrder)
+        }
     }
 
     @Published public var isScannerArmed: Bool {
@@ -134,6 +144,14 @@ public final class LibraryViewModel: ObservableObject {
         } else {
             self.displayMode = .grid
         }
+        if let rawTypeSort = defaults.string(forKey: PrefKey.bookTypeSortMode),
+           let savedTypeSort = BookTypeSortMode(rawValue: rawTypeSort) {
+            self.bookTypeSortMode = savedTypeSort
+        } else {
+            self.bookTypeSortMode = .defaultOrder
+        }
+        let savedOrderRaw = defaults.stringArray(forKey: PrefKey.customBookTypeOrder) ?? []
+        self.customBookTypeOrder = Self.normalizedBookTypeOrder(from: savedOrderRaw)
         self.isScannerArmed = defaults.object(forKey: PrefKey.isScannerArmed) as? Bool ?? true
         self.soundEnabled = defaults.object(forKey: PrefKey.soundEnabled) as? Bool ?? true
         self.soundSettings = SoundFeedback.loadSettings()
@@ -190,6 +208,78 @@ public final class LibraryViewModel: ObservableObject {
 
     public func count(for type: BookType) -> Int {
         books.filter { $0.bookType == type }.count
+    }
+
+    public var orderedBookTypes: [BookType] {
+        Self.orderedBookTypes(
+            mode: bookTypeSortMode,
+            customOrder: customBookTypeOrder,
+            counts: Dictionary(uniqueKeysWithValues: BookType.allCases.map { ($0, count(for: $0)) })
+        )
+    }
+
+    public func moveBookTypes(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var current = orderedBookTypes
+        current.move(fromOffsets: source, toOffset: destination)
+        customBookTypeOrder = current
+        bookTypeSortMode = .manual
+    }
+
+    public func moveBookType(_ type: BookType, direction: Int) {
+        var current = orderedBookTypes
+        guard let idx = current.firstIndex(of: type) else { return }
+        let target = idx + direction
+        guard target >= 0 && target < current.count else { return }
+        current.swapAt(idx, target)
+        customBookTypeOrder = current
+        bookTypeSortMode = .manual
+    }
+
+    public func resetBookTypeOrder() {
+        customBookTypeOrder = BookType.allCases
+        bookTypeSortMode = .defaultOrder
+    }
+
+    nonisolated public static func normalizedBookTypeOrder(from rawValues: [String]) -> [BookType] {
+        var result: [BookType] = []
+        for raw in rawValues {
+            if let type = BookType(rawValue: raw), !result.contains(type) {
+                result.append(type)
+            }
+        }
+        for fallback in BookType.allCases where !result.contains(fallback) {
+            result.append(fallback)
+        }
+        return result
+    }
+
+    nonisolated public static func orderedBookTypes(
+        mode: BookTypeSortMode,
+        customOrder: [BookType],
+        counts: [BookType: Int]
+    ) -> [BookType] {
+        switch mode {
+        case .defaultOrder:
+            return BookType.allCases
+        case .manual:
+            var seen = Set<BookType>()
+            var out = customOrder.filter { seen.insert($0).inserted }
+            for fallback in BookType.allCases where !seen.contains(fallback) {
+                out.append(fallback)
+            }
+            return out
+        case .countDesc:
+            return BookType.allCases.sorted { a, b in
+                let ca = counts[a] ?? 0
+                let cb = counts[b] ?? 0
+                if ca != cb { return ca > cb }
+                return a.displayName.localizedCaseInsensitiveCompare(b.displayName) == .orderedAscending
+            }
+        case .nameAsc:
+            return BookType.allCases.sorted {
+                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }
+        }
     }
 
     public func filteredBooks(for section: SidebarSection) -> [Book] {
@@ -655,7 +745,7 @@ public final class LibraryViewModel: ObservableObject {
             .joined()
     }
 
-    // MARK: - Batch Import (BCST-42 Memory Mode / Paste List)
+    // MARK: - Batch Import (Scanner Memory Mode / Paste List)
 
     public func runBatchImport(rawText: String) {
         let isbns = ISBNUtils.extractAllISBNs(from: rawText)
@@ -748,6 +838,68 @@ public final class LibraryViewModel: ObservableObject {
             books.insert(updated, at: 0)
         }
         scheduleAutoBackupIfNeeded(reason: .dataChanged)
+    }
+
+    nonisolated public static let bookDragPrefix = "folio-book:"
+
+    nonisolated public static func dragPayload(forBookID id: UUID) -> String {
+        "\(bookDragPrefix)\(id.uuidString)"
+    }
+
+    nonisolated public static func bookID(fromDragPayload payload: String) -> UUID? {
+        guard payload.hasPrefix(bookDragPrefix) else { return nil }
+        return UUID(uuidString: String(payload.dropFirst(bookDragPrefix.count)))
+    }
+
+    @discardableResult
+    public func moveBook(id: UUID, toType newType: BookType) -> Bool {
+        guard var book = books.first(where: { $0.id == id }) else { return false }
+        if book.bookType == newType {
+            return true
+        }
+        book.bookType = newType
+        saveBook(book)
+        showBanner(ScanBanner(
+            kind: .success,
+            title: "Verschoben nach „\(newType.displayName)“",
+            subtitle: book.title,
+            bookID: book.id
+        ))
+        return true
+    }
+
+    @discardableResult
+    public func handleDroppedBookPayloads(_ payloads: [String], into targetType: BookType) -> Bool {
+        let ids = payloads.compactMap { Self.bookID(fromDragPayload: $0) }
+        guard !ids.isEmpty else { return false }
+        var movedCount = 0
+        var lastMovedTitle = ""
+        for id in ids {
+            if var book = books.first(where: { $0.id == id }) {
+                if book.bookType != targetType {
+                    book.bookType = targetType
+                    saveBook(book)
+                    movedCount += 1
+                    lastMovedTitle = book.title
+                }
+            }
+        }
+        if movedCount == 1 {
+            showBanner(ScanBanner(
+                kind: .success,
+                title: "Verschoben nach „\(targetType.displayName)“",
+                subtitle: lastMovedTitle,
+                bookID: ids.first
+            ))
+        } else if movedCount > 1 {
+            showBanner(ScanBanner(
+                kind: .success,
+                title: "\(movedCount) Bücher nach „\(targetType.displayName)“ verschoben",
+                subtitle: "Kategorie wurde aktualisiert.",
+                bookID: nil
+            ))
+        }
+        return true
     }
 
     public func deleteBook(_ book: Book) {

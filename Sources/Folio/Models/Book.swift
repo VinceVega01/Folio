@@ -108,6 +108,24 @@ public enum ViewDisplayMode: String, CaseIterable {
     case list = "Liste"
 }
 
+public enum BookTypeSortMode: String, CaseIterable, Identifiable, Codable {
+    case defaultOrder = "default"
+    case manual = "manual"
+    case countDesc = "count_desc"
+    case nameAsc = "name_asc"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .defaultOrder: return "Standard"
+        case .manual: return "Eigene Reihenfolge"
+        case .countDesc: return "Meiste Bücher zuerst"
+        case .nameAsc: return "Alphabetisch (A–Z)"
+        }
+    }
+}
+
 public struct Book: Identifiable, Codable, Hashable {
     public var id: UUID
     public var isbn: String

@@ -323,7 +323,7 @@ struct HelpView: View {
                 ) {
                     shortcutRow("⌘K", "Bücher & Reihen online suchen und hinzufügen")
                     shortcutRow("⌘L", "Scan-Eingabefeld fokussieren")
-                    shortcutRow("⌘I", "Stapel-Import öffnen (BCST-42 Speicher-Modus)")
+                    shortcutRow("⌘I", "Stapel-Import öffnen (Scanner-Speicher & Listen)")
                     shortcutRow("⌘N", "Buch manuell anlegen")
                     shortcutRow("⌘F", "Lokale Bibliothek durchsuchen")
                     shortcutRow("⌘⇧E", "Inventar als Apple Numbers (.numbers) exportieren")
@@ -333,15 +333,16 @@ struct HelpView: View {
                     shortcutRow("⌘,", "Einstellungen öffnen")
                 }
 
-                // 5. BCST-42 Setup & Offline Mode
+                // 5. Barcode Scanner Setup & Offline Mode
                 helpCard(
-                    title: "Scanner-Anleitung (Inateck BCST-42)",
+                    title: "Scanner-Anleitung (USB, Funk & Bluetooth)",
                     icon: "barcode.viewfinder",
                     tint: .green
                 ) {
-                    bullet("Empfohlen: Den 2,4-GHz-USB-Adapter in den Mac stecken (sofort einsatzbereit ohne Koppeln) oder den Scanner per Bluetooth mit macOS verbinden.")
-                    bullet("Der BCST-42 arbeitet automatisch im Tastatur-Modus: Er schickt beim Scannen die 13-stellige ISBN gefolgt von Enter. EAN-Preis-Zusatzcodes filtert Folio automatisch heraus.")
-                    bullet("Offline am Regal scannen: Nutze den internen Speicher-Modus des BCST-42, öffne danach in Folio „Stapel-Import“ (⌘I), klicke ins Textfeld und scanne „Daten hochladen“.")
+                    bullet("Kompatibilität: Folio funktioniert mit praktisch jedem handelsüblichen Barcode-Scanner per USB-Kabel, 2,4-GHz-USB-Empfänger oder Bluetooth (z. B. Inateck BCST-42, Eyoyo, Tera, Netum u. v. m.).")
+                    bullet("Sofort einsatzbereit: Standard-Handscanner arbeiten ab Werk im Tastatur-Modus und senden beim Scannen automatisch die 13-stellige ISBN gefolgt von Enter — ganz ohne Treiber oder Extra-Software.")
+                    bullet("Automatische Korrektur: Typische Tastaturlayout-Eigenheiten (z. B. „ß“ statt Bindestrich) sowie 5-stellige EAN-Preis-Zusatzcodes filtert Folio automatisch heraus.")
+                    bullet("Offline am Regal scannen: Unterstützt dein Scanner einen internen Speicher-/Inventur-Modus, kannst du zuerst alle Regale offline scannen, danach „Stapel-Import“ (⌘I) öffnen, ins Textfeld klicken und die gespeicherten Barcodes gesammelt übertragen.")
                 }
 
                 // 6. Series & Sources
