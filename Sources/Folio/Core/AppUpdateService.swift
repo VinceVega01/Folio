@@ -73,7 +73,8 @@ public enum AppUpdateService {
         return trimmed
     }
 
-    /// Compares semantic version strings like `"1.4.2"` vs `"1.4.1"` or `"1.10.0"` vs `"1.9.9"`.
+    /// Compares semantic version strings like `"1.4.2"` vs `"1.4.1"`, `"1.10.0"` vs `"1.9.9"`,
+    /// and prerelease tags like `"1.5.0"` (final) > `"1.5.0-dev"` (local dev build) > `"1.4.3"`.
     public static func isVersion(_ remote: String, newerThan local: String) -> Bool {
         let rParts = versionComponents(remote)
         let lParts = versionComponents(local)
@@ -87,7 +88,19 @@ public enum AppUpdateService {
                 return rv > lv
             }
         }
+
+        // Same numeric core (e.g. 1.5.0 vs 1.5.0-dev): final release is newer than prerelease.
+        let rIsPrerelease = isPrerelease(remote)
+        let lIsPrerelease = isPrerelease(local)
+        if lIsPrerelease && !rIsPrerelease {
+            return true
+        }
         return false
+    }
+
+    private static func isPrerelease(_ raw: String) -> Bool {
+        let clean = normalizedVersion(raw)
+        return clean.contains("-")
     }
 
     private static func versionComponents(_ raw: String) -> [Int] {

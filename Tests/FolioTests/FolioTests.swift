@@ -466,6 +466,9 @@ final class FolioTests: XCTestCase {
         XCTAssertTrue(AppUpdateService.isVersion("1.4.1", newerThan: "1.4.0"))
         XCTAssertTrue(AppUpdateService.isVersion("v2.0.0", newerThan: "1.9.9"))
         XCTAssertTrue(AppUpdateService.isVersion("1.10.0", newerThan: "1.9.0"))
+        XCTAssertTrue(AppUpdateService.isVersion("1.5.0", newerThan: "1.5.0-dev"))
+        XCTAssertFalse(AppUpdateService.isVersion("1.4.3", newerThan: "1.5.0-dev"))
+        XCTAssertFalse(AppUpdateService.isVersion("1.5.0-dev", newerThan: "1.5.0"))
         XCTAssertFalse(AppUpdateService.isVersion("1.4.0", newerThan: "1.4.0"))
         XCTAssertFalse(AppUpdateService.isVersion("1.3.9", newerThan: "1.4.0"))
 
