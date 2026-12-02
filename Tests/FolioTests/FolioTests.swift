@@ -1,0 +1,499 @@
+import XCTest
+@testable import Folio
+
+final class FolioTests: XCTestCase {
+    func testISBNNormalizationAndQuirks() {
+        // Standard ISBN-13 with hyphens
+        XCTAssertEqual(ISBNUtils.normalize("978-3-551-74581-1"), "9783551745811")
+        // German HID scanner quirk ('ß' instead of '-')
+        XCTAssertEqual(ISBNUtils.normalize("978ß3ß551ß74581ß1"), "9783551745811")
+        // ISBN-13 with 5-digit price add-on
+        XCTAssertEqual(ISBNUtils.normalize("978355174581100795"), "9783551745811")
+        // ISBN-10 to ISBN-13 conversion
+        XCTAssertEqual(ISBNUtils.normalize("3551745811"), "9783551745811")
+        // Invalid checksum rejected
+        XCTAssertNil(ISBNUtils.normalize("9783551745819"))
+    }
+
+    func testBatchISBNExtraction() {
+        let dump = """
+        9783551745811
+        978-3-551-74582-8
+        invalid-line
+        9783551745811
+        3551745846
+        """
+        let extracted = ISBNUtils.extractAllISBNs(from: dump)
+        XCTAssertEqual(extracted, ["9783551745811", "9783551745828", "9783551745842"])
+    }
+
+    func testVolumeParserPatterns() {
+        let p1 = VolumeParser.parse(title: "Chainsaw Man 04")
+        XCTAssertEqual(p1.seriesName, "Chainsaw Man")
+        XCTAssertEqual(p1.volumeStart, 4.0)
+        XCTAssertNil(p1.volumeEnd)
+
+        let p2 = VolumeParser.parse(title: "Naruto Massiv - Band 1-3")
+        XCTAssertEqual(p2.seriesName, "Naruto Massiv")
+        XCTAssertEqual(p2.volumeStart, 1.0)
+        XCTAssertEqual(p2.volumeEnd, 3.0)
+
+        let p3 = VolumeParser.parse(title: "Der Stein der Weisen (Harry Potter 1)")
+        XCTAssertEqual(p3.seriesName, "Harry Potter")
+        XCTAssertEqual(p3.volumeStart, 1.0)
+
+        let p4 = VolumeParser.parse(title: "One piece", explicitSeries: "One piece", explicitVolume: "12.")
+        XCTAssertEqual(p4.seriesName, "One piece")
+        XCTAssertEqual(p4.volumeStart, 12.0)
+    }
+
+    func testSeriesGapDetectionMissingBand3() {
+        let books = [
+            Book(isbn: "1", title: "Chainsaw Man 1", bookType: .manga, seriesName: "Chainsaw Man", volumeNumber: 1),
+            Book(isbn: "2", title: "Chainsaw Man 2", bookType: .manga, seriesName: "Chainsaw Man", volumeNumber: 2),
+            Book(isbn: "4", title: "Chainsaw Man 4", bookType: .manga, seriesName: "Chainsaw Man", volumeNumber: 4),
+            Book(isbn: "5", title: "Chainsaw Man 5", bookType: .manga, seriesName: "Chainsaw Man", volumeNumber: 5)
+        ]
+
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: [:])
+        XCTAssertEqual(groups.count, 1)
+        let group = groups[0]
+        XCTAssertEqual(group.missingInRange, [3])
+        XCTAssertEqual(group.missingAfterHighest, [])
+        XCTAssertEqual(group.allMissingVolumes, [3])
+        XCTAssertEqual(group.ownedCountInTarget, 4)
+        XCTAssertEqual(group.targetVolumeCount, 5)
+    }
+
+    func testSeriesOmnibusAndExpectedTotal() {
+        let books = [
+            Book(isbn: "1", title: "Naruto Massiv 1-3", bookType: .manga, seriesName: "Naruto", volumeNumber: 1, volumeEndNumber: 3),
+            Book(isbn: "2", title: "Naruto 4", bookType: .manga, seriesName: "Naruto", volumeNumber: 4)
+        ]
+        let key = VolumeParser.seriesKey(for: "Naruto")
+        let meta = [key: SeriesMeta(seriesKey: key, displayName: "Naruto", expectedTotalVolumes: 6)]
+
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: meta)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].missingInRange, [])
+        XCTAssertEqual(groups[0].missingAfterHighest, [5, 6])
+        XCTAssertEqual(groups[0].ownedVolumeNumbers, [1, 2, 3, 4])
+    }
+
+    func testDNBParserRealMarcXML() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records><record><recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+              <datafield tag="041" ind1=" " ind2=" ">
+                <subfield code="a">ger</subfield>
+                <subfield code="h">jpn</subfield>
+              </datafield>
+              <datafield tag="082" ind1="7" ind2="4">
+                <subfield code="a">741.5</subfield>
+              </datafield>
+              <datafield tag="100" ind1="1" ind2=" ">
+                <subfield code="a">Oda, Eiichiro</subfield>
+              </datafield>
+              <datafield tag="245" ind1="1" ind2="0">
+                <subfield code="a">One piece</subfield>
+                <subfield code="n">1.</subfield>
+                <subfield code="p">Das Abenteuer beginnt</subfield>
+              </datafield>
+              <datafield tag="264" ind1="3" ind2="1">
+                <subfield code="b">Carlsen Manga!</subfield>
+                <subfield code="c">2001</subfield>
+              </datafield>
+              <datafield tag="300" ind1=" " ind2=" ">
+                <subfield code="a">205 S.</subfield>
+              </datafield>
+            </record>
+          </recordData></record></records>
+        </searchRetrieveResponse>
+        """
+        let result = DNBParser.parse(xmlData: Data(xml.utf8), isbn: "9783551745811")
+        XCTAssertNotNil(result)
+        XCTAssertEqual(result?.seriesName, "One piece")
+        XCTAssertEqual(result?.volumeNumber, 1.0)
+        XCTAssertEqual(result?.authors, "Eiichiro Oda")
+        XCTAssertEqual(result?.publisher, "Carlsen Manga!")
+        XCTAssertEqual(result?.bookType, .manga)
+        XCTAssertEqual(result?.pageCount, 205)
+    }
+
+    func testDNBSeriesMaxVolumeParser() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="490"><subfield code="a">One piece</subfield><subfield code="v">115</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="490"><subfield code="a">One piece</subfield><subfield code="v">Episode 8</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="490"><subfield code="a">One piece</subfield><subfield code="v">1.6</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="490"><subfield code="a">One piece</subfield><subfield code="v">Band 112</subfield></datafield>
+              </record>
+            </recordData></record>
+          </records>
+        </searchRetrieveResponse>
+        """
+        let maxVol = DNBSeriesMaxVolumeParser.parseMaxVolume(xmlData: Data(xml.utf8), seriesName: "One Piece")
+        XCTAssertEqual(maxVol, 115)
+    }
+
+    func testSpiceAndWolfNormalizationAndDNB245() {
+        XCTAssertEqual(
+            SeriesTotalLookupService.normalizedCompareKey("Spice & Wolf"),
+            SeriesTotalLookupService.normalizedCompareKey("Spice and Wolf")
+        )
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="245"><subfield code="a">Spice &amp; Wolf</subfield><subfield code="n">1</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="245"><subfield code="a">Spice &amp; Wolf</subfield><subfield code="n">16</subfield></datafield>
+              </record>
+            </recordData></record>
+          </records>
+        </searchRetrieveResponse>
+        """
+        let maxVol = DNBSeriesMaxVolumeParser.parseMaxVolume(xmlData: Data(xml.utf8), seriesName: "Spice & Wolf")
+        XCTAssertEqual(maxVol, 16)
+    }
+
+    func testDNBOriginalTitle240Extraction() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records><record><recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+              <datafield tag="100"><subfield code="a">Rothfuss, Patrick</subfield></datafield>
+              <datafield tag="240"><subfield code="a">The name of the wind</subfield></datafield>
+              <datafield tag="245"><subfield code="a">Der Name des Windes</subfield><subfield code="b">Roman</subfield></datafield>
+            </record>
+          </recordData></record></records>
+        </searchRetrieveResponse>
+        """
+        let result = DNBParser.parse(xmlData: Data(xml.utf8), isbn: "9783608938159")
+        XCTAssertEqual(result?.title, "Der Name des Windes")
+        XCTAssertEqual(result?.originalTitle, "The name of the wind")
+        XCTAssertEqual(result?.authors, "Patrick Rothfuss")
+    }
+
+    func testODSExportStructureAndValidXML() throws {
+        let books = [
+            Book(
+                isbn: "9783551745811",
+                title: "Spice & Wolf <Edition>",
+                subtitle: "Band \"1\"",
+                authors: "Isuna Hasekura",
+                publisher: "Panini",
+                publishedYear: "2011",
+                language: "de",
+                pageCount: 192,
+                bookType: .manga,
+                seriesName: "Spice & Wolf",
+                volumeNumber: 1,
+                quantity: 1,
+                notes: "Erste Zeile\nZweite Zeile & <Test>"
+            ),
+            Book(
+                isbn: "9783551745835",
+                title: "Spice & Wolf 3",
+                authors: "Isuna Hasekura",
+                publisher: "Panini",
+                publishedYear: "2012",
+                language: "de",
+                pageCount: 196,
+                bookType: .manga,
+                seriesName: "Spice & Wolf",
+                volumeNumber: 3,
+                quantity: 2
+            )
+        ]
+        let key = VolumeParser.seriesKey(for: "Spice & Wolf")
+        let meta = [key: SeriesMeta(seriesKey: key, displayName: "Spice & Wolf", expectedTotalVolumes: 4, isCompletedSeries: true)]
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: meta)
+
+        let odsData = ExportService.makeODS(books: books, seriesGroups: groups)
+        XCTAssertGreaterThan(odsData.count, 500)
+
+        // Verify strict OASIS ODF requirement: uncompressed `mimetype` at offset 30
+        XCTAssertEqual(Array(odsData.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+        let expectedMagic = Data("mimetypeapplication/vnd.oasis.opendocument.spreadsheet".utf8)
+        let slice = odsData.subdata(in: 30..<(30 + expectedMagic.count))
+        XCTAssertEqual(slice, expectedMagic)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FolioODSTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let odsURL = tempDir.appendingPathComponent("test.ods")
+        try odsData.write(to: odsURL)
+
+        // Validate ZIP integrity and unpack via `/usr/bin/unzip`
+        let unzipDir = tempDir.appendingPathComponent("unzipped")
+        try FileManager.default.createDirectory(at: unzipDir, withIntermediateDirectories: true)
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        unzip.arguments = ["-q", odsURL.path, "-d", unzipDir.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        XCTAssertEqual(unzip.terminationStatus, 0)
+
+        let xmlFiles = ["META-INF/manifest.xml", "meta.xml", "styles.xml", "settings.xml", "content.xml"]
+        for relPath in xmlFiles {
+            let fileURL = unzipDir.appendingPathComponent(relPath)
+            let xmlData = try Data(contentsOf: fileURL)
+            let parser = XMLParser(data: xmlData)
+            XCTAssertTrue(parser.parse(), "XML invalid in \(relPath): \(parser.parserError?.localizedDescription ?? "unknown")")
+        }
+
+        let contentXML = try String(contentsOf: unzipDir.appendingPathComponent("content.xml"), encoding: .utf8)
+        XCTAssertTrue(contentXML.contains("table:name=\"Inventar\""))
+        XCTAssertTrue(contentXML.contains("table:name=\"Reihen &amp; Lücken\""))
+        XCTAssertTrue(contentXML.contains("table:name=\"Fehlende Bände\""))
+        XCTAssertTrue(contentXML.contains("office:value-type=\"string\"><text:p>9783551745811</text:p>"))
+        XCTAssertTrue(contentXML.contains("office:value-type=\"float\" office:value=\"192\""))
+        XCTAssertTrue(contentXML.contains("Spice &amp; Wolf &lt;Edition&gt;"))
+        XCTAssertTrue(contentXML.contains("Lücke dazwischen"))
+        XCTAssertTrue(contentXML.contains("Offener Folgeband"))
+    }
+
+    func testXLSXExportStructureAndValidXML() throws {
+        let books = [
+            Book(
+                isbn: "9783551745811",
+                title: "One Piece 1",
+                authors: "Eiichiro Oda",
+                publishedYear: "2001",
+                pageCount: 205,
+                bookType: .manga,
+                seriesName: "One Piece",
+                volumeNumber: 1
+            )
+        ]
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: [:])
+        let xlsxData = ExportService.makeXLSX(books: books, seriesGroups: groups)
+        XCTAssertGreaterThan(xlsxData.count, 500)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FolioXLSXTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let xlsxURL = tempDir.appendingPathComponent("test.xlsx")
+        try xlsxData.write(to: xlsxURL)
+
+        let unzipDir = tempDir.appendingPathComponent("unzipped")
+        try FileManager.default.createDirectory(at: unzipDir, withIntermediateDirectories: true)
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        unzip.arguments = ["-q", xlsxURL.path, "-d", unzipDir.path]
+        try unzip.run()
+        unzip.waitUntilExit()
+        XCTAssertEqual(unzip.terminationStatus, 0)
+
+        let xmlFiles = [
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+            "xl/worksheets/sheet1.xml",
+            "xl/worksheets/sheet2.xml",
+            "xl/worksheets/sheet3.xml"
+        ]
+        for relPath in xmlFiles {
+            let fileURL = unzipDir.appendingPathComponent(relPath)
+            let xmlData = try Data(contentsOf: fileURL)
+            let parser = XMLParser(data: xmlData)
+            XCTAssertTrue(parser.parse(), "XML invalid in \(relPath): \(parser.parserError?.localizedDescription ?? "unknown")")
+        }
+
+        let sheet1 = try String(contentsOf: unzipDir.appendingPathComponent("xl/worksheets/sheet1.xml"), encoding: .utf8)
+        XCTAssertTrue(sheet1.contains("<t>9783551745811</t>"))
+        XCTAssertTrue(sheet1.contains("<v>205</v>"))
+        XCTAssertTrue(sheet1.contains("state=\"frozen\""))
+    }
+
+    func testEmptyLibrarySpreadsheetExports() {
+        let ods = ExportService.makeODS(books: [], seriesGroups: [])
+        let xlsx = ExportService.makeXLSX(books: [], seriesGroups: [])
+        XCTAssertGreaterThan(ods.count, 400)
+        XCTAssertGreaterThan(xlsx.count, 400)
+    }
+
+    func testODSAndXLSXAndCSVExportWithEmbeddedCovers() throws {
+        // Create a real synthetic JPEG cover image (120x180)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 120,
+            pixelsHigh: 180,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            XCTFail("Failed to allocate bitmap")
+            return
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.systemIndigo.setFill()
+        NSRect(x: 0, y: 0, width: 120, height: 180).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        guard let sampleJPEG = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
+              let thumb = SpreadsheetImage.makeThumbnail(from: sampleJPEG, label: "One Piece 1") else {
+            XCTFail("Failed to create thumbnail")
+            return
+        }
+
+        let book = Book(
+            isbn: "9783551745811",
+            title: "One Piece 1",
+            authors: "Eiichiro Oda",
+            publishedYear: "2001",
+            pageCount: 205,
+            bookType: .manga,
+            seriesName: "One Piece",
+            volumeNumber: 1,
+            coverFilename: "9783551745811.jpg"
+        )
+        let groups = SeriesAnalyzer.analyze(books: [book], seriesMetaMap: [:])
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FolioCoverExportTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. ODS with embedded cover
+        let odsData = ExportService.makeODS(
+            books: [book],
+            seriesGroups: groups,
+            includeCovers: true,
+            coverProvider: { _ in thumb }
+        )
+        let odsURL = tempDir.appendingPathComponent("with_covers.ods")
+        try odsData.write(to: odsURL)
+        let odsUnzip = tempDir.appendingPathComponent("ods_unzip")
+        try FileManager.default.createDirectory(at: odsUnzip, withIntermediateDirectories: true)
+        let p1 = Process()
+        p1.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        p1.arguments = ["-q", odsURL.path, "-d", odsUnzip.path]
+        try p1.run()
+        p1.waitUntilExit()
+        XCTAssertEqual(p1.terminationStatus, 0)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: odsUnzip.appendingPathComponent("Pictures/cover_0001.jpg").path))
+        let odsManifest = try String(contentsOf: odsUnzip.appendingPathComponent("META-INF/manifest.xml"), encoding: .utf8)
+        XCTAssertTrue(odsManifest.contains("Pictures/cover_0001.jpg"))
+        let odsContent = try String(contentsOf: odsUnzip.appendingPathComponent("content.xml"), encoding: .utf8)
+        XCTAssertTrue(odsContent.contains("xlink:href=\"Pictures/cover_0001.jpg\""))
+        XCTAssertTrue(XMLParser(data: Data(odsContent.utf8)).parse())
+        XCTAssertTrue(XMLParser(data: Data(odsManifest.utf8)).parse())
+
+        // 2. XLSX (Numbers pipeline) with embedded cover
+        let xlsxData = ExportService.makeXLSX(
+            books: [book],
+            seriesGroups: groups,
+            includeCovers: true,
+            coverProvider: { _ in thumb }
+        )
+        let xlsxURL = tempDir.appendingPathComponent("with_covers.xlsx")
+        try xlsxData.write(to: xlsxURL)
+        let xlsxUnzip = tempDir.appendingPathComponent("xlsx_unzip")
+        try FileManager.default.createDirectory(at: xlsxUnzip, withIntermediateDirectories: true)
+        let p2 = Process()
+        p2.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        p2.arguments = ["-q", xlsxURL.path, "-d", xlsxUnzip.path]
+        try p2.run()
+        p2.waitUntilExit()
+        XCTAssertEqual(p2.terminationStatus, 0)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: xlsxUnzip.appendingPathComponent("xl/media/image1.jpg").path))
+        for xmlRel in [
+            "[Content_Types].xml",
+            "xl/worksheets/sheet1.xml",
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/_rels/drawing1.xml.rels"
+        ] {
+            let xmlData = try Data(contentsOf: xlsxUnzip.appendingPathComponent(xmlRel))
+            XCTAssertTrue(XMLParser(data: xmlData).parse(), "Invalid XML in \(xmlRel)")
+        }
+        let sheet1 = try String(contentsOf: xlsxUnzip.appendingPathComponent("xl/worksheets/sheet1.xml"), encoding: .utf8)
+        XCTAssertTrue(sheet1.contains("<drawing r:id=\"rId1\"/>"))
+
+        // 3. CSV with companion cover folder
+        let srcCover = tempDir.appendingPathComponent("9783551745811.jpg")
+        try sampleJPEG.write(to: srcCover)
+        let csvURL = tempDir.appendingPathComponent("Folio-Inventar.csv")
+        let exportedCovers = try ExportService.exportCSV(
+            books: [book],
+            to: csvURL,
+            includeCovers: true,
+            coverFileURLProvider: { _ in srcCover }
+        )
+        XCTAssertEqual(exportedCovers, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("Folio-Inventar-Cover/9783551745811.jpg").path))
+        let csvContent = try String(contentsOf: csvURL, encoding: .utf8)
+        XCTAssertTrue(csvContent.contains("Cover;ISBN;"))
+        XCTAssertTrue(csvContent.contains("Folio-Inventar-Cover/9783551745811.jpg"))
+    }
+
+    func testUpdateServiceSemVerAndReleaseJSON() {
+        XCTAssertTrue(AppUpdateService.isVersion("1.4.1", newerThan: "1.4.0"))
+        XCTAssertTrue(AppUpdateService.isVersion("v2.0.0", newerThan: "1.9.9"))
+        XCTAssertTrue(AppUpdateService.isVersion("1.10.0", newerThan: "1.9.0"))
+        XCTAssertFalse(AppUpdateService.isVersion("1.4.0", newerThan: "1.4.0"))
+        XCTAssertFalse(AppUpdateService.isVersion("1.3.9", newerThan: "1.4.0"))
+
+        let json = """
+        {
+          "tag_name": "v1.5.0",
+          "name": "Folio v1.5.0",
+          "body": "- Neues Feature\\n- Bugfixes",
+          "html_url": "https://github.com/VinceVega01/Folio/releases/tag/v1.5.0",
+          "published_at": "2026-12-03T12:00:00Z",
+          "assets": [
+            {
+              "name": "Folio-v1.5.0-macOS-arm64.zip",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.5.0/Folio-v1.5.0-macOS-arm64.zip",
+              "size": 2150000
+            }
+          ]
+        }
+        """
+        let release = AppUpdateService.parseLatestReleaseJSON(data: Data(json.utf8))
+        XCTAssertNotNil(release)
+        XCTAssertEqual(release?.tagName, "v1.5.0")
+        XCTAssertEqual(release?.version, "1.5.0")
+        XCTAssertEqual(release?.assetName, "Folio-v1.5.0-macOS-arm64.zip")
+        XCTAssertEqual(release?.assetSizeBytes, 2150000)
+        XCTAssertEqual(
+            release?.assetDownloadURL?.absoluteString,
+            "https://github.com/VinceVega01/Folio/releases/download/v1.5.0/Folio-v1.5.0-macOS-arm64.zip"
+        )
+    }
+}
