@@ -6,6 +6,19 @@
 
 ---
 
+## Installation (am einfachsten — macOS 14+ / Apple Silicon)
+
+1. **ZIP herunterladen:** Öffne das [**neueste Release**](https://github.com/VinceVega01/Folio/releases/latest) und lade dort unter **Assets** die Datei `Folio-vX.Y.Z-macOS-arm64.zip` herunter.
+2. **In „Programme“ schieben:** Entpacke die `.zip`-Datei per Doppelklick und ziehe **`Folio.app`** in deinen Ordner **Programme** (`/Applications`).
+3. **Starten:** Öffne Folio aus dem Programme-Ordner.
+   - Falls macOS beim allerersten Start wegen der fehlenden Apple-Notarisierung warnt, kannst du die App einmalig unter **Systemeinstellungen → Datenschutz & Sicherheit** (*„Dennoch öffnen“*) freigeben — oder alternativ im Terminal ausführen:
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/Folio.app
+     ```
+   - Danach startet Folio immer direkt per Doppelklick, und künftige Updates lassen sich auf Wunsch mit einem Klick direkt in der App installieren.
+
+---
+
 ## Funktionen
 
 - **Schnelles Barcode-Scannen (z. B. Inateck BCST-42):** Dauer-Scan-Modus (HID-Tastatur-Abfang ohne Klicken), akustisches Feedback, Duplikat-Schutz und Stapel-Import (`⌘I`) für den Offline-Speichermodus.
@@ -20,19 +33,13 @@
 
 ---
 
-## Installation (macOS 14+ / Apple Silicon)
+## Datenschutz & Speicherort
 
-1. Lade im Bereich [**Releases**](https://github.com/VinceVega01/Folio/releases) die aktuelle Datei `Folio-vX.Y.Z-macOS-arm64.zip` herunter.
-2. Entpacke das Archiv und ziehe `Folio.app` in deinen Ordner **Programme** (`/Applications`).
-3. Da Folio als Hobbyprojekt ad-hoc signiert ist (ohne Apple-Developer-Notarisierung), entferne bei der ersten Warnung von macOS Gatekeeper einmalig das Quarantäne-Flag im Terminal:
-   ```bash
-   xattr -dr com.apple.quarantine /Applications/Folio.app
-   ```
-   Danach startet Folio ganz normal per Doppelklick. Künftige In-App-Updates übernehmen das automatisch.
+Alle Daten bleiben **lokal auf deinem Mac** unter `~/Library/Application Support/Folio/` (`folio.sqlite` + verkleinerte Cover in `covers/`). Netzwerkverbindungen erfolgen ausschließlich zum Abruf von Buch-Metadaten (DNB, Google Books, Open Library, Wikidata, AniList) sowie zur Update-Prüfung gegen GitHub Releases.
 
 ---
 
-## Selbst bauen (ab macOS 14 & Xcode / Swift Toolchain)
+## Für Entwickler: Selbst bauen (ab macOS 14 & Xcode / Swift Toolchain)
 
 ```bash
 git clone https://github.com/VinceVega01/Folio.git
@@ -42,12 +49,6 @@ swift test
 ```
 
 Das Skript baut das native Release-Binary, generiert das App-Icon und installiert `Folio.app` direkt nach `/Applications/Folio.app`.
-
----
-
-## Datenschutz & Speicherort
-
-Alle Daten bleiben **lokal auf deinem Mac** unter `~/Library/Application Support/Folio/` (`folio.sqlite` + verkleinerte Cover in `covers/`). Netzwerkverbindungen erfolgen ausschließlich zum Abruf von Buch-Metadaten (DNB, Google Books, Open Library, Wikidata, AniList) sowie zur Update-Prüfung gegen GitHub Releases.
 
 ---
 
