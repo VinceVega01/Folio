@@ -8,6 +8,7 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
     case krimiThriller = "krimi_thriller"
     case comic = "comic"
     case lightNovel = "light_novel"
+    case kinderbuch = "kinderbuch"
     case sachbuch = "sachbuch"
     case biografieGeschichte = "biografie_geschichte"
     case sonstiges = "sonstiges"
@@ -22,6 +23,7 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
         case .krimiThriller: return "Krimi & Thriller"
         case .comic: return "Comic & Graphic Novel"
         case .lightNovel: return "Light Novel"
+        case .kinderbuch: return "Kinderbuch"
         case .sachbuch: return "Sachbuch & Ratgeber"
         case .biografieGeschichte: return "Biografie & Geschichte"
         case .sonstiges: return "Sonstiges"
@@ -36,6 +38,7 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
         case .krimiThriller: return "Krimi/Thriller"
         case .comic: return "Comic"
         case .lightNovel: return "Light Novel"
+        case .kinderbuch: return "Kinderbuch"
         case .sachbuch: return "Sachbuch"
         case .biografieGeschichte: return "Biografie"
         case .sonstiges: return "Sonstiges"
@@ -50,6 +53,7 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
         case .krimiThriller: return "magnifyingglass"
         case .comic: return "rectangle.grid.2x2"
         case .lightNovel: return "text.book.closed"
+        case .kinderbuch: return "teddybear"
         case .sachbuch: return "lightbulb"
         case .biografieGeschichte: return "clock.arrow.circlepath"
         case .sonstiges: return "books.vertical"
@@ -64,6 +68,7 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
         case .krimiThriller: return Color(red: 0.85, green: 0.42, blue: 0.16)
         case .comic: return Color(red: 0.92, green: 0.62, blue: 0.12)
         case .lightNovel: return Color(red: 0.18, green: 0.66, blue: 0.72)
+        case .kinderbuch: return Color(red: 0.36, green: 0.74, blue: 0.24)
         case .sachbuch: return Color(red: 0.22, green: 0.65, blue: 0.42)
         case .biografieGeschichte: return Color(red: 0.62, green: 0.46, blue: 0.30)
         case .sonstiges: return Color.secondary

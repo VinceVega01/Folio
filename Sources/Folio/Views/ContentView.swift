@@ -9,11 +9,16 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 270)
         } detail: {
             VStack(spacing: 0) {
-                if vm.selectedSection != .help {
+                if vm.selectedSection != .help && vm.selectedSection != .statistics {
                     ScanBarView(vm: vm)
                 }
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                versionBadge
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 10)
             }
         }
         .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Titel, Reihe, Autor, ISBN …")
@@ -71,6 +76,14 @@ struct ContentView: View {
                 )
                 .tag(SidebarSection.missing)
 
+                sidebarRow(
+                    title: "Statistik",
+                    icon: "chart.bar.xaxis",
+                    count: 0,
+                    tint: .teal
+                )
+                .tag(SidebarSection.statistics)
+
                 if !vm.reviewBooks.isEmpty {
                     sidebarRow(
                         title: "Zu prüfen",
@@ -95,12 +108,12 @@ struct ContentView: View {
                 }
             }
 
-            Section("Support") {
+            Section {
                 HStack(spacing: 8) {
-                    Image(systemName: "questionmark.circle")
+                    Image(systemName: "gearshape")
                         .foregroundStyle(Color.accentColor)
                         .frame(width: 18)
-                    Text("Hilfe & Scanner")
+                    Text("Einstellungen")
                     Spacer()
                 }
                 .tag(SidebarSection.help)
@@ -161,6 +174,8 @@ struct ContentView: View {
             SeriesView(vm: vm)
         case .missing:
             MissingVolumesView(vm: vm)
+        case .statistics:
+            StatisticsView(vm: vm)
         case .help:
             HelpView(vm: vm)
         }
@@ -254,6 +269,16 @@ struct ContentView: View {
                 Label("Export & Backup", systemImage: "square.and.arrow.up")
             }
             .help("Exportieren, Backup sichern oder Datenbank-Ordner öffnen")
+
+            Button {
+                vm.isShowingOnlineSearch.toggle()
+            } label: {
+                Label("Online suchen", systemImage: "globe.europe.africa")
+            }
+            .help("Bücher & Reihen online suchen und direkt hinzufügen (⌘K)")
+            .popover(isPresented: $vm.isShowingOnlineSearch, arrowEdge: .bottom) {
+                OnlineSearchPopover(vm: vm)
+            }
         }
     }
 
@@ -272,5 +297,47 @@ struct ContentView: View {
             }
         }
         .frame(width: 155)
+    }
+
+    private var versionBadge: some View {
+        let version = AppUpdateService.currentVersion
+        let isDev = version.contains("-")
+
+        return Button {
+            vm.checkForUpdates(userInitiated: true)
+        } label: {
+            HStack(spacing: 5) {
+                if vm.isCheckingForUpdates {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.75)
+                } else if isDev {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 6, height: 6)
+                }
+                Text("v\(version)")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isDev ? Color.orange.opacity(0.35) : Color.primary.opacity(0.08),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(vm.isCheckingForUpdates || vm.isInstallingUpdate)
+        .help(
+            isDev
+                ? "Lokale Testversion v\(version) — Klicken, um auf GitHub nach Releases zu suchen"
+                : "Folio v\(version) — Klicken, um nach Updates zu suchen"
+        )
     }
 }

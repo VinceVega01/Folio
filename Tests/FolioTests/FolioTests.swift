@@ -499,4 +499,148 @@ final class FolioTests: XCTestCase {
             "https://github.com/VinceVega01/Folio/releases/download/v1.5.0/Folio-v1.5.0-macOS-arm64.zip"
         )
     }
+
+    func testOnlineBookSearchAppleParsingAndRanking() {
+        let appleJSON = """
+        {
+          "resultCount": 2,
+          "results": [
+            {
+              "trackId": 1001,
+              "trackName": "Harry Potter und der Stein der Weisen (Enhanced Edition)",
+              "artistName": "J.K. Rowling & Klaus Fritz",
+              "releaseDate": "2015-10-08T07:00:00Z",
+              "genres": ["Fantasy", "Belletristik"],
+              "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg"
+            },
+            {
+              "trackId": 1002,
+              "trackName": "Unofficial HarryPotter Cookbook",
+              "artistName": "Someone",
+              "releaseDate": "2020-01-01T00:00:00Z",
+              "genres": ["Kochbuch"],
+              "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg"
+            }
+          ]
+        }
+        """
+        let parsed = OnlineBookSearchService.parseAppleBooksJSON(data: Data(appleJSON.utf8))
+        XCTAssertEqual(parsed.count, 2)
+        XCTAssertEqual(parsed[0].title, "Harry Potter und der Stein der Weisen")
+        XCTAssertEqual(parsed[0].publishedYear, "2015")
+        XCTAssertEqual(parsed[0].bookType, .fantasySciFi)
+        XCTAssertTrue(parsed[0].coverURL.contains("400x400bb"))
+
+        let ranked = OnlineBookSearchService.mergeAndRank(
+            query: "harrypotter",
+            languageFilter: .german,
+            dnb: [],
+            apple: parsed,
+            openLibrary: []
+        )
+        XCTAssertEqual(ranked.first?.title, "Harry Potter und der Stein der Weisen")
+        XCTAssertEqual(ranked.count, 1) // English cookbook filtered out by German filter!
+
+        let kidsType = BookTypeClassifier.classify(
+            title: "Pettersson kriegt Weihnachtsbesuch",
+            subtitle: "Bilderbuch ab 4 Jahren",
+            publisher: "Oetinger",
+            subjects: ["Kinderbuch"],
+            ddc: ["K"],
+            originalLanguage: "swe"
+        )
+        XCTAssertEqual(kidsType, .kinderbuch)
+    }
+
+    func testSynthesizedSoundWAVHeaders() {
+        for preset in SoundPreset.scannerPresets {
+            let wav = SoundFeedback.synthesizedWAV(for: preset)
+            XCTAssertGreaterThan(wav.count, 1000, "WAV too small for \(preset)")
+            XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+            XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+        }
+    }
+
+    func testAutoBackupSchedulingRotationAndCovers() throws {
+        let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("FolioAutoBackupTest-\(UUID().uuidString)")
+        let coversDir = tempRoot.appendingPathComponent("covers", isDirectory: true)
+        let backupDir = tempRoot.appendingPathComponent("backups", isDirectory: true)
+        try FileManager.default.createDirectory(at: coversDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let coverData = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        try coverData.write(to: coversDir.appendingPathComponent("9783551745811.jpg"))
+
+        let book = Book(
+            isbn: "9783551745811",
+            title: "One Piece 1",
+            authors: "Eiichiro Oda",
+            publisher: "Carlsen Manga!",
+            publishedYear: "2001",
+            pageCount: 205,
+            bookType: .manga,
+            seriesName: "One Piece",
+            volumeNumber: 1,
+            coverFilename: "9783551745811.jpg"
+        )
+        let groups = SeriesAnalyzer.analyze(books: [book], seriesMetaMap: [:])
+
+        var settings = AutoBackupSettings(
+            isEnabled: true,
+            folderPath: backupDir.path,
+            schedule: .daily,
+            format: .jsonAndODS,
+            keepHistoryCount: 2,
+            includeCovers: true,
+            lastBackupDate: nil
+        )
+
+        // Daily schedule runs when never backed up, skips 1 hour later, runs 25 hours later
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(AutoBackupService.shouldRunBackup(settings: settings, reason: .appLaunch, now: t0))
+        settings.lastBackupDate = t0
+        XCTAssertFalse(AutoBackupService.shouldRunBackup(settings: settings, reason: .appLaunch, now: t0.addingTimeInterval(3600)))
+        XCTAssertTrue(AutoBackupService.shouldRunBackup(settings: settings, reason: .appLaunch, now: t0.addingTimeInterval(25 * 3600)))
+
+        // Run 3 backups at different timestamps with keepHistoryCount = 2 -> only 2 JSON + 2 ODS should remain!
+        let r1 = try AutoBackupService.performBackup(books: [book], seriesMeta: [], seriesGroups: groups, coversDirectory: coversDir, settings: settings, now: t0)
+        XCTAssertEqual(r1.writtenFiles.count, 2)
+        XCTAssertEqual(r1.syncedCoverCount, 1)
+
+        let r2 = try AutoBackupService.performBackup(books: [book], seriesMeta: [], seriesGroups: groups, coversDirectory: coversDir, settings: settings, now: t0.addingTimeInterval(10))
+        XCTAssertEqual(r2.syncedCoverCount, 0) // Incremental cover sync skips identical file!
+
+        _ = try AutoBackupService.performBackup(books: [book], seriesMeta: [], seriesGroups: groups, coversDirectory: coversDir, settings: settings, now: t0.addingTimeInterval(20))
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: backupDir.path)
+        XCTAssertEqual(files.filter { $0.hasSuffix(".json") }.count, 2)
+        XCTAssertEqual(files.filter { $0.hasSuffix(".ods") }.count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupDir.appendingPathComponent("Folio-AutoBackup-Cover/9783551745811.jpg").path))
+    }
+
+    func testLibraryStatisticsComputation() {
+        let books = [
+            Book(isbn: "1", title: "Harry Potter 1", authors: "J.K. Rowling", publisher: "Carlsen", publishedYear: "1998", language: "Deutsch", pageCount: 336, bookType: .fantasySciFi, seriesName: "Harry Potter", volumeNumber: 1, quantity: 1),
+            Book(isbn: "2", title: "Harry Potter 3", authors: "J.K. Rowling", publisher: "Carlsen", publishedYear: "2000", language: "Deutsch", pageCount: 448, bookType: .fantasySciFi, seriesName: "Harry Potter", volumeNumber: 3, quantity: 2),
+            Book(isbn: "3", title: "Pettersson", authors: "Sven Nordqvist", publisher: "Oetinger", publishedYear: "2012", language: "Deutsch", pageCount: 32, bookType: .kinderbuch, quantity: 1)
+        ]
+        let key = VolumeParser.seriesKey(for: "Harry Potter")
+        let meta = [key: SeriesMeta(seriesKey: key, displayName: "Harry Potter", expectedTotalVolumes: 4)]
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: meta)
+
+        let stats = LibraryStatistics.compute(books: books, seriesGroups: groups, localCoverCount: 2)
+        XCTAssertEqual(stats.totalTitles, 3)
+        XCTAssertEqual(stats.totalCopies, 4)
+        XCTAssertEqual(stats.totalPages, 816)
+        XCTAssertEqual(stats.averagePages, 272)
+        XCTAssertEqual(stats.seriesCompletionPercent, 50)
+        XCTAssertEqual(stats.totalMissingVolumes, 2)
+        XCTAssertEqual(stats.topAuthors.first?.name, "J.K. Rowling")
+        XCTAssertEqual(stats.topAuthors.first?.count, 2)
+        XCTAssertEqual(stats.topPublishers.first?.name, "Carlsen")
+        XCTAssertEqual(stats.oldestYear, 1998)
+        XCTAssertEqual(stats.newestYear, 2012)
+        XCTAssertEqual(stats.coverPercent, 67)
+    }
 }

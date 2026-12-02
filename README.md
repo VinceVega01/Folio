@@ -23,11 +23,13 @@
 
 ## Was Folio kann
 
-- **Bücher blitzschnell einscannen:** Scanne einfach den Barcode auf der Rückseite mit einem Handscanner (z. B. Inateck BCST-42) — Folio sucht Titel, Autor, Verlag, Seitenzahl, Buchtyp und Cover automatisch heraus. Du kannst auch erst offline am Regal scannen und danach alle Bücher auf einmal einfügen.
+- **Bücher blitzschnell einscannen oder online suchen:** Scanne einfach den Barcode auf der Rückseite mit einem Handscanner (z. B. Inateck BCST-42) — oder suche Bücher und Reihen direkt über die eingebaute **Online-Suche** (mit Sprachfilter) und füge sie samt Cover, ISBN, Verlag, Seitenzahl und Bandnummer mit einem Klick hinzu.
 - **Reihen & fehlende Bände sofort sehen:** Folio ordnet deine Mangas und Buchreihen automatisch nach Bandnummern, markiert fehlende Bände dazwischen (und offene Folgebände) und erstellt dir auf Knopfdruck eine Einkaufsliste. Auch Sammelbände (z. B. *Band 1–3*) werden automatisch richtig gezählt.
-- **Klare Kategorien:** Deine Sammlung wird automatisch in 9 Bereiche sortiert: Manga, Roman, Fantasy & Sci-Fi, Krimi & Thriller, Comic, Light Novel, Sachbuch, Biografie und Sonstiges.
+- **10 klare Kategorien:** Deine Sammlung wird automatisch einsortiert: Manga, Roman, Fantasy & Sci-Fi, Krimi & Thriller, Comic, Light Novel, Kinderbuch, Sachbuch, Biografie und Sonstiges.
+- **Eigene Scan-Töne & MP3s:** Wähle in den Einstellungen für jedes Ereignis (erkannt, Duplikat, unbekannt, Fehler) passende Scanner-Töne (*Piep*, *Doppelpiep*, *Tröte* …) oder lade einfach deine eigene MP3-Datei.
+- **Sammlungs-Statistik:** Übersichtliche Auswertung zu Buchanzahl, Gesamtseiten, Lesezeit, Kategorien, Top-Autoren, Verlagen und Reihen-Vollständigkeit.
 - **Als Tabelle exportieren (optional mit Buchcovern):** Speichere deine Sammlung jederzeit als fertige Tabelle für **Apple Numbers**, **LibreOffice** oder als einfache **CSV-Datei** — auf Wunsch direkt mit allen Buchcovern.
-- **Sicherungskopie & einfache Updates:** Du kannst deine Sammlung jederzeit als Sicherungskopie speichern und wiederherstellen. Beim Start schaut Folio kurz nach, ob es eine neue Version gibt, und fragt dich, ob du sie gleich installieren möchtest.
+- **Automatisches Backup & einfache Updates:** Wähle einmal deinen Wunschordner (z. B. iCloud Drive, NAS oder USB-Stick) und Folio legt automatisch nach deinem Zeitplan Sicherungskopien an. Beim Start schaut Folio kurz nach neuen Versionen, zeigt dir direkt die Patchnotes und aktualisiert sich auf Wunsch selbst.
 
 ---
 

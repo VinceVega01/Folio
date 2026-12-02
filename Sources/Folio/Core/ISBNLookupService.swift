@@ -80,18 +80,31 @@ public final class ISBNLookupService {
         return nil
     }
 
+    /// Downloads cover image data using the best available candidate (primary URL -> DNB MVB -> Open Library).
+    public func fetchCoverData(isbn: String, primaryURL: String) async -> (url: String, data: Data)? {
+        let candidates = buildCoverCandidates(isbn: isbn, primaryURL: primaryURL)
+        for candidate in candidates {
+            if let data = await downloadImageData(from: candidate) {
+                return (candidate, data)
+            }
+        }
+        return nil
+    }
+
     private func buildCoverCandidates(isbn: String, primaryURL: String) -> [String] {
         var list: [String] = []
         if !primaryURL.isEmpty {
             list.append(primaryURL)
         }
-        let dnbCover = "https://portal.dnb.de/opac/mvb/cover?isbn=\(isbn)"
-        if !list.contains(dnbCover) {
-            list.append(dnbCover)
-        }
-        let olCover = "https://covers.openlibrary.org/b/isbn/\(isbn)-L.jpg?default=false"
-        if !list.contains(olCover) {
-            list.append(olCover)
+        if !isbn.isEmpty {
+            let dnbCover = "https://portal.dnb.de/opac/mvb/cover?isbn=\(isbn)"
+            if !list.contains(dnbCover) {
+                list.append(dnbCover)
+            }
+            let olCover = "https://covers.openlibrary.org/b/isbn/\(isbn)-L.jpg?default=false"
+            if !list.contains(olCover) {
+                list.append(olCover)
+            }
         }
         return list
     }
@@ -301,11 +314,32 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         parser.delegate = delegate
         guard parser.parse(), !delegate.records.isEmpty else { return nil }
 
-        // Prefer the first record that has a 245 title
         guard let fields = delegate.records.first(where: { $0.contains(where: { $0.tag == "245" }) }) else {
             return nil
         }
+        return buildMetadata(from: fields, forcedISBN: isbn)?.metadata
+    }
 
+    /// Parses all bibliographic records in a DNB SRU search response (used for online title search).
+    public static func parseAll(xmlData: Data) -> [(isbn: String, metadata: BookMetadataResult)] {
+        let delegate = DNBParser()
+        let parser = XMLParser(data: xmlData)
+        parser.delegate = delegate
+        guard parser.parse(), !delegate.records.isEmpty else { return [] }
+
+        var results: [(isbn: String, metadata: BookMetadataResult)] = []
+        for fields in delegate.records {
+            if let item = buildMetadata(from: fields, forcedISBN: nil) {
+                results.append(item)
+            }
+        }
+        return results
+    }
+
+    private static func buildMetadata(
+        from fields: [DataField],
+        forcedISBN: String?
+    ) -> (isbn: String, metadata: BookMetadataResult)? {
         let f245 = fields.first(where: { $0.tag == "245" })
         let titleA = cleanMARC(f245?.first("a") ?? "")
         let subtitleB = cleanMARC(f245?.first("b") ?? "")
@@ -314,6 +348,19 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         let originalTitle240 = cleanMARC(fields.first(where: { $0.tag == "240" })?.first("a") ?? "")
 
         guard !titleA.isEmpty else { return nil }
+
+        // Resolve ISBN from 020 $a if not forced
+        var resolvedISBN = forcedISBN ?? ""
+        if resolvedISBN.isEmpty {
+            let candidates020 = fields.filter { $0.tag == "020" }.compactMap { $0.first("a") }
+            for raw in candidates020 {
+                let token = raw.split(separator: " ").first.map(String.init) ?? raw
+                if let norm = ISBNUtils.normalize(token) {
+                    resolvedISBN = norm
+                    break
+                }
+            }
+        }
 
         // Series fields (490, 830, 800)
         let f830 = fields.first(where: { $0.tag == "830" })
@@ -410,7 +457,8 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             originalLanguage: origLang
         )
 
-        return BookMetadataResult(
+        let coverURL = resolvedISBN.isEmpty ? "" : "https://portal.dnb.de/opac/mvb/cover?isbn=\(resolvedISBN)"
+        let result = BookMetadataResult(
             title: displayTitle,
             originalTitle: originalTitle240,
             subtitle: displaySubtitle,
@@ -423,10 +471,11 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             seriesName: parsed.seriesName,
             volumeNumber: parsed.volumeStart,
             volumeEndNumber: parsed.volumeEnd,
-            coverURL: "https://portal.dnb.de/opac/mvb/cover?isbn=\(isbn)",
+            coverURL: coverURL,
             coverData: nil,
             source: "DNB"
         )
+        return (isbn: resolvedISBN, metadata: result)
     }
 
     private static func cleanMARC(_ raw: String) -> String {
@@ -538,7 +587,27 @@ public enum BookTypeClassifier {
             return .fantasySciFi
         }
 
-        // 6. Biografie & Geschichte
+        // 6. Kinderbuch
+        let kidsPublishers = [
+            "oetinger", "ravensburger", "thienemann", "loewe", "arsedition", "ars edition",
+            "coppenrath", "schneiderbuch", "nordsüd", "nordsued", "dressler", "beltz & gelberg",
+            "magellan", "arena verlag", "tulipan", "moritz verlag", "ellermann"
+        ]
+        let kidsTerms = [
+            "kinderbuch", "kinderbücher", "bilderbuch", "pappbilderbuch", "vorlesebuch",
+            "erstleser", "erstlesebuch", "kindergeschichte", "kinder- und jugendliteratur",
+            "ab 2 jahren", "ab 3 jahren", "ab 4 jahren", "ab 5 jahren", "ab 6 jahren",
+            "ab 7 jahren", "ab 8 jahren", "ab 9 jahren", "ab 10 jahren",
+            "children's", "picture book", "juvenile fiction"
+        ]
+        let isKidsDDC = ddc.contains { $0.uppercased() == "K" }
+        if isKidsDDC
+            || kidsPublishers.contains(where: { pub.contains($0) })
+            || kidsTerms.contains(where: { haystack.contains($0) }) {
+            return .kinderbuch
+        }
+
+        // 7. Biografie & Geschichte
         let bioTerms = ["biografie", "biographie", "autobiografie", "memoiren", "geschichte", "history", "zeitgeschichte", "weltkrieg", "antike", "mittelalter"]
         let isHistoryDDC = ddc.contains { $0.hasPrefix("9") }
         if bioTerms.contains(where: { haystack.contains($0) }) || isHistoryDDC {

@@ -55,7 +55,8 @@ struct BooksView: View {
         case .bookType(let t): return t.displayName
         case .series: return "Reihen & Staffeln"
         case .missing: return "Fehlende Bände"
-        case .help: return "Hilfe & Scanner"
+        case .statistics: return "Statistik"
+        case .help: return "Einstellungen"
         }
     }
 

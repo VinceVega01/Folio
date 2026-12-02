@@ -13,127 +13,231 @@ struct HelpView: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(LinearGradient(colors: [.indigo, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
                             .frame(width: 52, height: 52)
-                        Image(systemName: "books.vertical.fill")
+                        Image(systemName: "gearshape.fill")
                             .font(.system(size: 24, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Folio – Hilfe & Scanner-Guide")
+                        Text("Einstellungen")
                             .font(.title2.weight(.bold))
-                        Text("Alles Wichtige rund um deinen Inateck BCST-42, Lückenerkennung, Datenquellen & Backups.")
+                        Text("Scanner-Optionen, Online-Suche, Updates, Speicherort & Kurzanleitung für Folio.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                 }
 
-                // 1. BCST-42 Setup
+                // 1. Allgemeine & Scanner-Einstellungen
                 helpCard(
-                    title: "1. Inateck BCST-42 verbinden & direkt losscannen",
-                    icon: "barcode.viewfinder",
-                    tint: .green
+                    title: "Allgemein & Scanner",
+                    icon: "slider.horizontal.3",
+                    tint: .blue
                 ) {
-                    bullet("Empfohlen: Den 2,4-GHz-USB-Adapter in den Mac stecken (sofort einsatzbereit ohne Koppeln) oder den Scanner per Bluetooth mit macOS verbinden.")
-                    bullet("Der BCST-42 arbeitet automatisch im Tastatur-Modus (HID): Er schickt beim Scannen die 13-stellige ISBN gefolgt von Enter.")
-                    bullet("Dauer-Scan-Modus: Solange oben links „Scan-Modus aktiv“ grün leuchtet, fängt Folio deine Barcodes direkt im Fenster ab — du musst nicht jedes Mal ins Eingabefeld klicken.")
-                    bullet("Scan-Töne helfen beim schnellen Durchscannen ohne auf den Bildschirm zu schauen: heller Ton = erkannt, kurzer Pop = Duplikat, Hinweis-Ton = unbekannt (wird trotzdem unter „Zu prüfen“ gespeichert).")
-                    bullet("EAN-Preis-Zusatzcodes (die kleinen 5 Ziffern neben manchen Barcodes) filtert Folio automatisch heraus.")
+                    Toggle("Dauer-Scan-Modus beim Start aktivieren", isOn: $vm.isScannerArmed)
+                        .font(.system(size: 13))
+                    Text("Fängt Barcodes deines Handscanners direkt im Fenster ab, ohne vorher ins Suchfeld zu klicken.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
 
-                    Divider().padding(.vertical, 4)
+                    Divider().padding(.vertical, 3)
 
                     Toggle("Bei doppelt gescannter ISBN die Exemplar-Anzahl automatisch erhöhen", isOn: $vm.incrementOnDuplicate)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 13))
                     Text("Ausgeschaltet (Standard): Folio warnt dich bei einem Duplikat, damit nichts doppelt gezählt wird. Eingeschaltet: Zählt 2×, 3× … hoch.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
 
-                // 2. BCST-42 Inventory / Memory Mode
-                helpCard(
-                    title: "2. Erst am Regal scannen, später übertragen (Speicher-Modus)",
-                    icon: "tray.and.arrow.down",
-                    tint: .blue
-                ) {
-                    bullet("Der BCST-42 besitzt einen internen Inventur-/Speicher-Modus (siehe beiliegende Konfigurationskarte des Scanners).")
-                    bullet("Du kannst damit gemütlich alle Regale offline abklappern.")
-                    bullet("Öffne danach in Folio oben rechts „Stapel-Import“ (⌘I), klicke ins große Textfeld und scanne am BCST-42 den Barcode „Daten hochladen“.")
-                    bullet("Folio erkennt alle übertragenen ISBNs auf einmal, filtert Duplikate und ruft die Buchdaten vollautomatisch ab.")
-                }
+                    Divider().padding(.vertical, 3)
 
-                // 3. Series & Gap Detection
-                helpCard(
-                    title: "3. Reihen, Staffeln & fehlende Bände erkennen",
-                    icon: "square.stack.3d.up",
-                    tint: .indigo
-                ) {
-                    bullet("Automatische Zuordnung: Folio liest Reihe und Bandnummer direkt aus den Katalogdaten (z. B. „One Piece · Band 4“).")
-                    bullet("Lücken dazwischen: Wenn du Band 1, 2, 4 und 5 besitzt, markiert Folio Band 3 automatisch rot als fehlend — sowohl in der Reihen-Ansicht als auch im Tab „Fehlende Bände“.")
-                    bullet("Gesamtbände festlegen: Über das „…“-Menü einer Reihe kannst du optional die Gesamtanzahl eintragen (z. B. 12 Bände). Dann zeigt Folio auch noch offene Folgebände (6–12) in Orange an.")
-                    bullet("Sammelbände / Doppelbände: In den Buchdetails kannst du „Band 1 bis 3“ eintragen — Folio zählt dann automatisch Band 1, 2 und 3 als vorhanden.")
-                    bullet("Reihen zusammenführen: Falls zwei Bände vom Verlag minimal unterschiedlich benannt wurden, kannst du sie über das „…“-Menü einer Reihe mit einem Klick zusammenlegen.")
-                }
-
-                // 4. Metadata Sources
-                helpCard(
-                    title: "4. Woher kommen Titel, Buchtypen & Cover?",
-                    icon: "network",
-                    tint: .purple
-                ) {
-                    bullet("Folio fragt kostenlos und ohne Account nacheinander ab: 1. Deutsche Nationalbibliothek (DNB) → 2. Google Books → 3. Open Library.")
-                    bullet("Für Reihen, Bandnummern & Gesamtbände ergänzt Folio zusätzlich automatisch über Wikidata (auch bei Romanen ohne Nummer im Titel, z. B. Harry Potter oder Herr der Ringe) und AniList (für Mangas & Light Novels).")
-                    bullet("Gerade bei deutschen Büchern und Mangas (Carlsen, Tokyopop, Egmont, Altraverse, Manga Cult, Crunchyroll, Panini, Heyne …) liefert die DNB extrem genaue Reihen- und Banddaten inkl. Cover.")
-                    bullet("Wenn ein sehr altes Buch oder ein Sonderband einmal nicht gefunden wird, bricht dein Scan-Flow nicht ab: Folio legt es unter „Zu prüfen“ ab und du kannst es später bearbeiten oder online neu abrufen.")
-                }
-
-                // 5. Shortcuts
-                helpCard(
-                    title: "5. Nützliche Tastenkürzel",
-                    icon: "keyboard",
-                    tint: .orange
-                ) {
-                    shortcutRow("⌘L", "Scan-Eingabefeld fokussieren")
-                    shortcutRow("⌘I", "Stapel-Import öffnen (BCST-42 Speicher-Modus)")
-                    shortcutRow("⌘N", "Buch manuell anlegen")
-                    shortcutRow("⌘F", "Bibliothek durchsuchen")
-                    shortcutRow("⌘⇧E", "Inventar als Apple Numbers (.numbers) exportieren")
-                    shortcutRow("⌘⌥E", "Inventar als LibreOffice-Tabelle (.ods) exportieren")
-                    shortcutRow("⌘E", "Inventar als CSV exportieren")
-                    shortcutRow("⌘⇧B", "JSON-Backup speichern")
-                }
-
-                // 6. Storage & Data Safety
-                helpCard(
-                    title: "6. Speicherort & Festplattenplatz",
-                    icon: "externaldrive",
-                    tint: .teal
-                ) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Aktueller Speicherbedarf deiner Datenbank + Cover:")
-                                .font(.system(size: 12.5))
-                            Text(storageSize)
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                            Text(vm.database.appSupportDirectory.path)
-                                .font(.system(size: 11, design: .monospaced))
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Standard-Sprache der Online-Suche")
+                                .font(.system(size: 13))
+                            Text("Filtert Vorschläge in der Online-Suche (⌘K) direkt nach Sprache.")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
                         }
                         Spacer()
-                        Button("Im Finder zeigen") {
-                            vm.revealDataFolderInFinder()
+                        Picker("Sprache", selection: $vm.onlineSearchLanguage) {
+                            ForEach(OnlineSearchLanguageFilter.allCases) { lang in
+                                Text(lang.displayName).tag(lang)
+                            }
                         }
-                        .buttonStyle(.bordered)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 260)
                     }
-                    Text("Alle Cover werden platzsparend verkleinert (~30 KB pro Buch). Über „Export & Backup“ kannst du dein Inventar direkt als Apple Numbers (.numbers), LibreOffice-Tabelle (.ods) – jeweils mit 3 Tabellenblättern (Inventar, Reihen & Lücken, Fehlende Bände) – sowie als CSV oder JSON-Backup sichern und dabei optional deine Buchcover mit exportieren.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
 
-                // 7. App Version, Updates & Hobby-Projekt-Hinweis
+                // 2. Akustisches Feedback (Sounds & eigene MP3s)
                 helpCard(
-                    title: "7. Updates & Über Folio",
+                    title: "Akustisches Feedback (Sounds)",
+                    icon: "speaker.wave.2.fill",
+                    tint: .pink
+                ) {
+                    HStack(spacing: 10) {
+                        Toggle("Akustisches Feedback aktiviert", isOn: $vm.soundEnabled)
+                            .font(.system(size: 13, weight: .medium))
+
+                        Spacer()
+
+                        Button("Scanner-Profil") {
+                            vm.applySoundProfile(.scannerDefault, label: "Piep · Doppelpiep · Tröte · Fehlerton")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Klassische Scanner-Töne: Einfaches Piep, Doppelpiep, Tröte & tiefer Fehlerton")
+
+                        Button("macOS-Standard") {
+                            vm.applySoundProfile(.macOSDefault, label: "Glass · Pop · Funk · Basso")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Klassische macOS-Systemtöne")
+                    }
+
+                    Divider().padding(.vertical, 4)
+
+                    VStack(spacing: 10) {
+                        ForEach(SoundFeedbackEvent.allCases) { event in
+                            soundEventRow(for: event)
+                        }
+                    }
+                    .opacity(vm.soundEnabled ? 1.0 : 0.48)
+                    .disabled(!vm.soundEnabled)
+
+                    Text("Du kannst für jedes Feedback entweder einen eingebauten Scanner-Ton, einen macOS-Systemton, Stumm oder deine eigene MP3-/WAV-/M4A-Datei wählen. Eigene Audiodateien werden sicher in Folio gespeichert.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+
+                // 3. Automatisches Backup
+                helpCard(
+                    title: "Automatisches Backup",
+                    icon: "externaldrive.badge.timemachine",
+                    tint: .teal
+                ) {
+                    Toggle("Automatisches Backup aktiviert", isOn: $vm.autoBackupSettings.isEnabled)
+                        .font(.system(size: 13, weight: .medium))
+
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Zielordner (z. B. iCloud Drive, NAS oder USB-Laufwerk)")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(
+                                vm.autoBackupSettings.hasValidFolder
+                                    ? vm.autoBackupSettings.folderPath
+                                    : "Noch kein Ordner ausgewählt"
+                            )
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(vm.autoBackupSettings.hasValidFolder ? Color.secondary : Color.orange)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                        }
+                        Spacer()
+                        if vm.autoBackupSettings.hasValidFolder {
+                            Button("Öffnen") {
+                                vm.revealAutoBackupFolder()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        Button("Ordner wählen …") {
+                            vm.chooseAutoBackupFolder()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(Color.primary.opacity(0.035))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("Zeitpunkt / Häufigkeit")
+                                .font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: $vm.autoBackupSettings.schedule) {
+                                ForEach(AutoBackupSchedule.allCases) { opt in
+                                    Text(opt.displayName).tag(opt)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 230)
+                        }
+
+                        HStack {
+                            Text("Backup-Format")
+                                .font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: $vm.autoBackupSettings.format) {
+                                ForEach(AutoBackupFormat.allCases) { opt in
+                                    Text(opt.displayName).tag(opt)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 230)
+                        }
+
+                        HStack {
+                            Text("Aufbewahrung (Versionen)")
+                                .font(.system(size: 12.5))
+                            Spacer()
+                            Picker("", selection: $vm.autoBackupSettings.keepHistoryCount) {
+                                ForEach(AutoBackupSettings.historyChoices, id: \.self) { count in
+                                    Text(count == 1 ? "Nur neuestes (1)" : "Letzte \(count) Backups").tag(count)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 230)
+                        }
+
+                        Toggle("Buchcover zusätzlich in Unterordner sichern (nur neue/geänderte)", isOn: $vm.autoBackupSettings.includeCovers)
+                            .font(.system(size: 12.5))
+                            .padding(.top, 2)
+                    }
+                    .opacity(vm.autoBackupSettings.isEnabled ? 1.0 : 0.55)
+
+                    Divider().padding(.vertical, 3)
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let last = vm.autoBackupSettings.lastBackupDate {
+                                Text("Letztes Backup: \(last.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption.weight(.semibold))
+                            } else {
+                                Text("Noch kein automatisches Backup erstellt")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if !vm.autoBackupSettings.lastBackupSummary.isEmpty {
+                                Text(vm.autoBackupSettings.lastBackupSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button {
+                            vm.runAutoBackupNow(userInitiated: true)
+                        } label: {
+                            if vm.isRunningAutoBackup {
+                                ProgressView()
+                                    .controlSize(.small)
+                            } else {
+                                Label("Jetzt sichern", systemImage: "arrow.clockwise.circle")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!vm.autoBackupSettings.hasValidFolder || vm.isRunningAutoBackup)
+                    }
+                }
+
+                // 2. App Version, Updates & Feedback
+                helpCard(
+                    title: "Updates & Über Folio",
                     icon: "arrow.triangle.2.circlepath",
-                    tint: .blue
+                    tint: .indigo
                 ) {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -177,16 +281,84 @@ struct HelpView: View {
 
                     Divider().padding(.vertical, 4)
 
-                    Text("Hinweis: Folio ist ein privates Open-Source-Hobbyprojekt, das mithilfe von KI erstellt wurde. Nutzung auf eigene Verantwortung — regelmäßige JSON-Backups werden empfohlen.")
+                    Text("Hinweis: Folio ist ein privates Open-Source-Hobbyprojekt, das mithilfe von KI erstellt wurde. Nutzung auf eigene Verantwortung — regelmäßige Backups werden empfohlen.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // 3. Storage & Export
+                helpCard(
+                    title: "Speicherort & Datensicherung",
+                    icon: "externaldrive",
+                    tint: .teal
+                ) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Aktueller Speicherbedarf deiner Datenbank + Cover:")
+                                .font(.system(size: 12.5))
+                            Text(storageSize)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                            Text(vm.database.appSupportDirectory.path)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        Spacer()
+                        Button("Im Finder zeigen") {
+                            vm.revealDataFolderInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Text("Alle Cover werden platzsparend verkleinert (~30 KB pro Buch). Über „Export & Backup“ kannst du dein Inventar direkt als Apple Numbers (.numbers), LibreOffice-Tabelle (.ods) – jeweils mit 3 Tabellenblättern (Inventar, Reihen & Lücken, Fehlende Bände) – sowie als CSV oder JSON-Backup sichern und dabei optional deine Buchcover mit exportieren.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                // 4. Shortcuts
+                helpCard(
+                    title: "Tastenkürzel",
+                    icon: "keyboard",
+                    tint: .orange
+                ) {
+                    shortcutRow("⌘K", "Bücher & Reihen online suchen und hinzufügen")
+                    shortcutRow("⌘L", "Scan-Eingabefeld fokussieren")
+                    shortcutRow("⌘I", "Stapel-Import öffnen (BCST-42 Speicher-Modus)")
+                    shortcutRow("⌘N", "Buch manuell anlegen")
+                    shortcutRow("⌘F", "Lokale Bibliothek durchsuchen")
+                    shortcutRow("⌘⇧E", "Inventar als Apple Numbers (.numbers) exportieren")
+                    shortcutRow("⌘⌥E", "Inventar als LibreOffice-Tabelle (.ods) exportieren")
+                    shortcutRow("⌘E", "Inventar als CSV exportieren")
+                    shortcutRow("⌘⇧B", "JSON-Backup speichern")
+                    shortcutRow("⌘,", "Einstellungen öffnen")
+                }
+
+                // 5. BCST-42 Setup & Offline Mode
+                helpCard(
+                    title: "Scanner-Anleitung (Inateck BCST-42)",
+                    icon: "barcode.viewfinder",
+                    tint: .green
+                ) {
+                    bullet("Empfohlen: Den 2,4-GHz-USB-Adapter in den Mac stecken (sofort einsatzbereit ohne Koppeln) oder den Scanner per Bluetooth mit macOS verbinden.")
+                    bullet("Der BCST-42 arbeitet automatisch im Tastatur-Modus: Er schickt beim Scannen die 13-stellige ISBN gefolgt von Enter. EAN-Preis-Zusatzcodes filtert Folio automatisch heraus.")
+                    bullet("Offline am Regal scannen: Nutze den internen Speicher-Modus des BCST-42, öffne danach in Folio „Stapel-Import“ (⌘I), klicke ins Textfeld und scanne „Daten hochladen“.")
+                }
+
+                // 6. Series & Sources
+                helpCard(
+                    title: "Reihen, Lücken & Buchdaten",
+                    icon: "square.stack.3d.up",
+                    tint: .purple
+                ) {
+                    bullet("Folio liest Reihe und Bandnummer automatisch aus DNB, Google Books, Open Library, Apple Books, Wikidata und AniList — komplett kostenlos und ohne Account.")
+                    bullet("Lücken dazwischen (z. B. fehlender Band 3) und offene Folgebände werden automatisch markiert und als Einkaufsliste bereitgestellt.")
+                    bullet("Sammelbände („Band 1 bis 3“) kannst du in den Buchdetails eintragen; über das „…“-Menü einer Reihe lassen sich Gesamtbände setzen oder Reihen zusammenführen.")
                 }
             }
             .padding(24)
             .frame(maxWidth: 820, alignment: .leading)
         }
-        .navigationTitle("Hilfe & Scanner")
+        .navigationTitle("Einstellungen")
         .onAppear {
             storageSize = vm.database.storageFootprintString()
         }
@@ -243,5 +415,88 @@ struct HelpView: View {
                 .font(.system(size: 12.5))
             Spacer()
         }
+    }
+
+    private func soundEventRow(for event: SoundFeedbackEvent) -> some View {
+        let cfg = vm.soundSettings.config(for: event)
+        let tint: Color = switch event {
+        case .success: .green
+        case .duplicate: .blue
+        case .needsReview: .orange
+        case .error: .red
+        }
+
+        let presetBinding = Binding<SoundPreset>(
+            get: { vm.soundSettings.config(for: event).preset },
+            set: { vm.setSoundPreset($0, for: event) }
+        )
+
+        return HStack(spacing: 10) {
+            Image(systemName: event.symbolName)
+                .font(.system(size: 15))
+                .foregroundStyle(tint)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(event.displayName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                if cfg.preset == .customFile, let customName = cfg.customDisplayName {
+                    Text("Datei: \(customName)")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                } else {
+                    Text(event.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Picker("", selection: presetBinding) {
+                Section("Scanner-Töne") {
+                    ForEach(SoundPreset.scannerPresets) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                Section("macOS-Töne") {
+                    ForEach(SoundPreset.macOSPresets) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                Divider()
+                Text(SoundPreset.customFile.displayName).tag(SoundPreset.customFile)
+                Text(SoundPreset.silent.displayName).tag(SoundPreset.silent)
+            }
+            .labelsHidden()
+            .frame(width: 225)
+
+            Button {
+                vm.pickCustomSoundFile(for: event)
+            } label: {
+                Label("MP3 …", systemImage: "music.note")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Eigene MP3-, WAV- oder M4A-Datei auswählen")
+
+            Button {
+                vm.previewSound(for: event)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11))
+                    .frame(width: 16, height: 14)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(cfg.preset == .silent)
+            .help("Ton jetzt anhören")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.035))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

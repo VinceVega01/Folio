@@ -26,7 +26,19 @@ struct FolioApp: App {
                 .disabled(vm.isCheckingForUpdates || vm.isInstallingUpdate)
             }
 
+            CommandGroup(replacing: .appSettings) {
+                Button("Einstellungen …") {
+                    vm.selectedSection = .help
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandGroup(replacing: .newItem) {
+                Button("Bücher online suchen …") {
+                    vm.isShowingOnlineSearch = true
+                }
+                .keyboardShortcut("k", modifiers: .command)
+
                 Button("Neues Buch manuell …") {
                     vm.isShowingAddManual = true
                 }
@@ -84,7 +96,7 @@ struct FolioApp: App {
             }
 
             CommandGroup(replacing: .help) {
-                Button("Folio Hilfe & BCST-42 Anleitung") {
+                Button("Einstellungen & Scanner-Anleitung") {
                     vm.selectedSection = .help
                 }
                 .keyboardShortcut("?", modifiers: .command)
