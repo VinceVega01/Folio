@@ -4,8 +4,13 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Folio"
 BUNDLE_ID="io.github.vincevega01.folio"
-VERSION="1.5.2"
-BUILD_NUMBER="10502"
+VERSION_FILE="${PROJECT_DIR}/Sources/Folio/Core/AppVersion.swift"
+VERSION="$(sed -nE 's/^[[:space:]]*public static let current = "([^"]+)"/\1/p' "${VERSION_FILE}" | head -n 1)"
+BUILD_NUMBER="$(sed -nE 's/^[[:space:]]*public static let buildNumber = "([^"]+)"/\1/p' "${VERSION_FILE}" | head -n 1)"
+if [[ -z "${VERSION}" || -z "${BUILD_NUMBER}" ]]; then
+    echo "Error: Could not read VERSION/BUILD_NUMBER from ${VERSION_FILE}" >&2
+    exit 1
+fi
 TARGET_APP="${TARGET_APP:-/Applications/${APP_NAME}.app}"
 TMP_ICONSET="${PROJECT_DIR}/.build/AppIcon.iconset"
 TMP_ICNS="${PROJECT_DIR}/.build/AppIcon.icns"

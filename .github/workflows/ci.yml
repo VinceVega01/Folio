@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift toolchain
+        run: swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build release app bundle
+        run: TARGET_APP="${RUNNER_TEMP}/Folio.app" ./scripts/build_app.sh
+
+      - name: Verify app bundle version matches AppVersion.swift
+        run: |
+          EXPECTED_VERSION="$(sed -nE 's/^[[:space:]]*public static let current = "([^"]+)"/\1/p' Sources/Folio/Core/AppVersion.swift | head -n 1)"
+          ACTUAL_VERSION="$(plutil -extract CFBundleShortVersionString raw "${RUNNER_TEMP}/Folio.app/Contents/Info.plist")"
+          if [[ "${ACTUAL_VERSION}" != "${EXPECTED_VERSION}" ]]; then
+            echo "Version mismatch: Info.plist=${ACTUAL_VERSION}, AppVersion.swift=${EXPECTED_VERSION}" >&2
+            exit 1
+          fi
+          codesign --verify --deep --strict "${RUNNER_TEMP}/Folio.app"
+          echo "Verified Folio.app v${ACTUAL_VERSION}"

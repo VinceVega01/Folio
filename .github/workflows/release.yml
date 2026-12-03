@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish macOS Release
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read and validate AppVersion.swift
+        id: version
+        run: |
+          VERSION="$(sed -nE 's/^[[:space:]]*public static let current = "([^"]+)"/\1/p' Sources/Folio/Core/AppVersion.swift | head -n 1)"
+          if [[ -z "${VERSION}" ]]; then
+            echo "Could not read AppVersion.current" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match AppVersion.current (v${VERSION})" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build release app bundle
+        run: TARGET_APP="${RUNNER_TEMP}/Folio.app" ./scripts/build_app.sh
+
+      - name: Verify codesign and package release archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          codesign --verify --deep --strict "${RUNNER_TEMP}/Folio.app"
+          ZIP_NAME="Folio-v${VERSION}-macOS-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "${RUNNER_TEMP}/Folio.app" "${RUNNER_TEMP}/${ZIP_NAME}"
+          (cd "${RUNNER_TEMP}" && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+          cat "${RUNNER_TEMP}/${ZIP_NAME}.sha256"
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ZIP_PATH="${RUNNER_TEMP}/Folio-v${VERSION}-macOS-arm64.zip"
+          SHA_PATH="${ZIP_PATH}.sha256"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ZIP_PATH}" "${SHA_PATH}" --clobber
+          else
+            gh release create "${TAG}" "${ZIP_PATH}" "${SHA_PATH}" \
+              --title "Folio ${TAG}" \
+              --generate-notes
+          fi

@@ -671,4 +671,13 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(LibraryViewModel.bookID(fromDragPayload: payload), id)
         XCTAssertNil(LibraryViewModel.bookID(fromDragPayload: "random text"))
     }
+
+    func testAppVersionFallbackMatchesSourceOfTruth() {
+        XCTAssertFalse(AppVersion.current.isEmpty)
+        let components = AppVersion.current.split(separator: ".")
+        XCTAssertGreaterThanOrEqual(components.count, 3)
+        XCTAssertGreaterThan(Int(AppVersion.buildNumber) ?? 0, 0)
+        // Outside a bundled .app (like `swift test`), currentVersion falls back to AppVersion.current.
+        XCTAssertEqual(AppUpdateService.currentVersion, AppUpdateService.normalizedVersion(AppVersion.current))
+    }
 }

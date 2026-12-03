@@ -56,12 +56,14 @@ public enum AppUpdateService {
     public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(githubOwner)/\(githubRepo)/releases/latest")!
 
     /// Captured once at process launch so in-place bundle replacements cannot confuse the running version.
+    /// Only trusts Info.plist when running inside an `.app` bundle (so `swift test` / `xctest` uses `AppVersion.current`).
     public static let currentVersion: String = {
-        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+        if Bundle.main.bundleURL.pathExtension == "app",
+           let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
            !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return normalizedVersion(v)
         }
-        return "1.4.3"
+        return normalizedVersion(AppVersion.current)
     }()
 
     /// Strips leading `v`/`V` and trims whitespace.
