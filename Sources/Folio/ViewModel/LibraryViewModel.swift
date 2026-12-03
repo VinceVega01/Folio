@@ -1494,7 +1494,7 @@ public final class LibraryViewModel: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 let shouldFlush = self.hasPendingAutoBackupChange
                     || AutoBackupService.shouldRunBackup(settings: self.autoBackupSettings, reason: .appWillTerminate)

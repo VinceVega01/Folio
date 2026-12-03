@@ -1,8 +1,15 @@
 import SwiftUI
 import AppKit
 
+final class FolioAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
 @main
 struct FolioApp: App {
+    @NSApplicationDelegateAdaptor(FolioAppDelegate.self) private var appDelegate
     @StateObject private var vm = LibraryViewModel()
 
     init() {
