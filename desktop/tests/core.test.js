@@ -1,0 +1,244 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const isbnUtils = require('../src/core/isbnUtils');
+const volumeParser = require('../src/core/volumeParser');
+const bookClassifier = require('../src/core/bookClassifier');
+const seriesAnalyzer = require('../src/core/seriesAnalyzer');
+const { BookDatabase } = require('../src/core/database');
+const exporter = require('../src/core/exporter');
+const metadataService = require('../src/core/metadataService');
+const updater = require('../src/core/updater');
+
+test('sync-version.js --check matches Sources/Folio/Core/AppVersion.swift', () => {
+  const desktopDir = path.resolve(__dirname, '..');
+  execFileSync(process.execPath, ['scripts/sync-version.js', '--check'], {
+    cwd: desktopDir,
+    stdio: 'pipe'
+  });
+});
+
+test('isbnUtils normalizes ISBN-10, ISBN-13, and batch extraction', () => {
+  assert.equal(isbnUtils.normalize('978-3-551-75651-0'), '9783551756510');
+  assert.equal(isbnUtils.normalize('3-551-75651-1'), '9783551756510');
+  assert.equal(isbnUtils.normalize('0-306-40615-2'), '9780306406157');
+  assert.equal(isbnUtils.normalize('9783551756519'), null);
+
+  const list = isbnUtils.extractISBNs('978-3-551-75651-0\n3-551-75651-1, 9783551756527 invalid');
+  assert.deepEqual(list, ['9783551756510', '9783551756527']);
+});
+
+test('volumeParser handles single volumes, omnibus ranges, decimals, and roman numerals', () => {
+  assert.equal(volumeParser.seriesKey('One Piece!'), 'one piece');
+
+  const v1 = volumeParser.parse({ title: 'One Piece, Band 104' });
+  assert.equal(v1.seriesName, 'One Piece');
+  assert.equal(v1.volumeStart, 104);
+  assert.equal(v1.volumeEnd, null);
+
+  const vRange = volumeParser.parse({ title: 'Attack on Titan - Sammelband 1-3' });
+  assert.equal(vRange.seriesName, 'Attack on Titan');
+  assert.equal(vRange.volumeStart, 1);
+  assert.equal(vRange.volumeEnd, 3);
+
+  const vDec = volumeParser.parse({ title: 'Spy x Family 13.5' });
+  assert.equal(vDec.volumeStart, 13.5);
+
+  const vRoman = volumeParser.parse({ title: 'Der Wüstenplanet Band II' });
+  assert.equal(vRoman.volumeStart, 2);
+});
+
+test('bookClassifier classifies Manga, Kinderbuch, Fantasy, Krimi, and Roman', () => {
+  assert.equal(bookClassifier.classify({ title: 'One Piece 1', publisher: 'Carlsen Manga' }), 'manga');
+  assert.equal(bookClassifier.classify({ title: 'Pettersson und Findus', publisher: 'Oetinger' }), 'kinderbuch');
+  assert.equal(bookClassifier.classify({ title: 'Räuber Hotzenplotz', dnbGroup: 'K' }), 'kinderbuch');
+  assert.equal(bookClassifier.classify({ title: 'Elantris', subjects: ['High Fantasy'] }), 'fantasy_scifi');
+  assert.equal(bookClassifier.classify({ title: 'Der Schatten', subjects: ['Kriminalroman'] }), 'krimi_thriller');
+  assert.equal(bookClassifier.classify({ title: 'Der Prozess', dnbGroup: 'B' }), 'roman');
+});
+
+test('seriesAnalyzer expands omnibus ranges and finds gaps & follow-ups', () => {
+  const books = [
+    { id: '1', title: 'Test 1-3', seriesName: 'Test Serie', volumeNumber: 1, volumeEndNumber: 3, quantity: 1, categoryID: 'manga' },
+    { id: '2', title: 'Test 5', seriesName: 'Test Serie', volumeNumber: 5, volumeEndNumber: null, quantity: 2, categoryID: 'manga' }
+  ];
+  const meta = [{ seriesKey: 'test serie', displayName: 'Test Serie', expectedTotalVolumes: 7, isCompletedSeries: true, notes: '' }];
+  const groups = seriesAnalyzer.analyze(books, meta);
+  assert.equal(groups.length, 1);
+  const g = groups[0];
+  assert.deepEqual(g.ownedVolumes, [1, 2, 3, 5]);
+  assert.deepEqual(g.missingGapVolumes, [4]);
+  assert.deepEqual(g.missingFollowUpVolumes, [6, 7]);
+  assert.deepEqual(g.allMissingVolumes, [4, 6, 7]);
+  assert.equal(g.totalCopies, 3);
+});
+
+test('BookDatabase creates identical macOS schema, supports CRUD, categories, and reloads', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-db-test-'));
+  try {
+    const db = new BookDatabase(tmpDir);
+    await db.open();
+
+    const cols = db.queryAll('PRAGMA table_info(books);').map((r) => r.name);
+    for (const expected of ['id', 'isbn', 'title', 'book_type', 'synopsis', 'default_category_id', 'is_category_locked', 'is_favorite']) {
+      assert.ok(cols.includes(expected), `Missing column ${expected}`);
+    }
+
+    const cats = db.fetchCategories();
+    assert.equal(cats.length, 10);
+
+    db.upsertBook({
+      id: 'b-1',
+      isbn: '9783551756510',
+      title: 'One Piece 1',
+      categoryID: 'manga',
+      defaultCategoryID: 'manga',
+      isCategoryLocked: true,
+      isFavorite: true,
+      seriesName: 'One Piece',
+      volumeNumber: 1,
+      quantity: 1
+    });
+    db.upsertCategory({ id: 'custom_1', name: 'Testregal', shortName: 'Test', symbolName: 'star.fill', colorKey: 'indigo', isBuiltIn: false });
+    db.deleteCategory('manga', 'custom_1');
+    db.close();
+
+    const db2 = new BookDatabase(tmpDir);
+    await db2.open();
+    const books = db2.fetchAllBooks();
+    assert.equal(books.length, 1);
+    assert.equal(books[0].categoryID, 'custom_1');
+    assert.equal(books[0].isFavorite, true);
+    assert.equal(books[0].isCategoryLocked, true);
+    assert.deepEqual(db2.fetchDeletedBuiltInCategoryIDs(), ['manga']);
+
+    db2.restoreBuiltInCategories();
+    assert.deepEqual(db2.fetchDeletedBuiltInCategoryIDs(), []);
+    db2.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('exporter produces macOS-compatible JSON backup, BOM CSV, valid ODS (STORED mimetype at offset 30) & XLSX', () => {
+  const books = [
+    {
+      id: '11111111-1111-1111-1111-111111111111',
+      isbn: '9783551756510',
+      title: 'One Piece 1',
+      subtitle: '',
+      authors: 'Eiichiro Oda',
+      publisher: 'Carlsen Manga',
+      publishedYear: '2001',
+      language: 'Deutsch',
+      pageCount: 208,
+      categoryID: 'manga',
+      defaultCategoryID: 'manga',
+      isCategoryLocked: false,
+      seriesName: 'One Piece',
+      volumeNumber: 1,
+      volumeEndNumber: null,
+      quantity: 1,
+      coverURL: '',
+      coverFilename: '',
+      synopsis: 'Ruffy startet sein Abenteuer.',
+      notes: '',
+      isFavorite: true,
+      lookupStatus: 'resolved',
+      source: 'DNB',
+      addedAt: '2026-12-06T10:00:00.000Z',
+      updatedAt: '2026-12-06T10:00:00.000Z'
+    }
+  ];
+  const groups = seriesAnalyzer.analyze(books, [{ seriesKey: 'one piece', displayName: 'One Piece', expectedTotalVolumes: 3, isCompletedSeries: false, notes: '' }]);
+
+  const jsonBuf = exporter.makeJSONBackup({ appVersion: '1.7.0', books, seriesMeta: [], categories: [], deletedBuiltInCategoryIDs: [] });
+  const rawObj = JSON.parse(jsonBuf.toString('utf8'));
+  assert.equal(rawObj.books[0].bookType, 'manga');
+  const parsed = exporter.parseJSONBackup(jsonBuf);
+  assert.equal(parsed.books[0].categoryID, 'manga');
+  assert.equal(parsed.books[0].isFavorite, true);
+
+  const csvBuf = exporter.makeCSV(books);
+  assert.equal(csvBuf[0], 0xef);
+  assert.equal(csvBuf[1], 0xbb);
+  assert.equal(csvBuf[2], 0xbf);
+  assert.ok(csvBuf.toString('utf8').includes('9783551756510;One Piece 1'));
+
+  const odsBuf = exporter.makeODS(books, groups);
+  // OASIS ODF requires uncompressed "mimetype" entry starting at offset 30
+  assert.equal(odsBuf.toString('ascii', 0, 2), 'PK');
+  assert.equal(odsBuf.toString('ascii', 30, 38), 'mimetype');
+  assert.equal(odsBuf.toString('ascii', 38, 38 + 46), 'application/vnd.oasis.opendocument.spreadsheet');
+
+  const xlsxBuf = exporter.makeXLSX(books, groups);
+  assert.equal(xlsxBuf.toString('ascii', 0, 2), 'PK');
+  assert.ok(xlsxBuf.includes(Buffer.from('xl/workbook.xml')));
+
+  const shopping = exporter.makeMissingVolumesText(groups);
+  assert.ok(shopping.includes('Band 2–3'));
+});
+
+test('metadataService parses DNB MARC21-XML, filters non-print candidates, and builds affiliate-free shop URLs', () => {
+  const sampleXml = `
+    <searchRetrieveResponse>
+      <records>
+        <record>
+          <recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim">
+              <datafield tag="020" ind1=" " ind2=" "><subfield code="a">9783551756527</subfield></datafield>
+              <datafield tag="100" ind1="1" ind2=" "><subfield code="a">Oda, Eiichiro</subfield></datafield>
+              <datafield tag="245" ind1="1" ind2="0"><subfield code="a">One Piece</subfield><subfield code="n">2</subfield></datafield>
+              <datafield tag="264" ind1=" " ind2="1"><subfield code="b">Carlsen Manga</subfield><subfield code="c">2001</subfield></datafield>
+              <datafield tag="300" ind1=" " ind2=" "><subfield code="a">192 Seiten</subfield></datafield>
+            </record>
+          </recordData>
+        </record>
+        <record>
+          <recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim">
+              <datafield tag="020" ind1=" " ind2=" "><subfield code="a">9783551999993</subfield></datafield>
+              <datafield tag="245" ind1="1" ind2="0"><subfield code="a">One Piece 2</subfield><subfield code="h">[Elektronische Ressource]</subfield></datafield>
+              <datafield tag="338" ind1=" " ind2=" "><subfield code="a">Online-Ressource</subfield></datafield>
+            </record>
+          </recordData>
+        </record>
+      </records>
+    </searchRetrieveResponse>
+  `;
+  const candidates = metadataService.extractPrintCandidates(sampleXml);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].isbn, '9783551756527');
+
+  const chosen = metadataService.selectBestISBN(candidates, {
+    seriesName: 'One Piece',
+    volumeNumber: 2,
+    preferredPublisher: 'Carlsen Manga',
+    preferredAuthor: 'Eiichiro Oda'
+  });
+  assert.equal(chosen, '9783551756527');
+
+  assert.equal(metadataService.buildOrderURL('amazon', '9783551756527'), 'https://www.amazon.de/s?k=9783551756527&i=stripbooks');
+  assert.equal(metadataService.buildOrderURL('thalia', '9783551756527'), 'https://www.thalia.de/suche?sq=9783551756527');
+});
+
+test('updater compares SemVer with -dev prereleases and picks right platform assets', () => {
+  assert.equal(updater.isVersionNewer('1.7.0', '1.7.0-dev'), true);
+  assert.equal(updater.isVersionNewer('1.8.0', '1.7.0'), true);
+  assert.equal(updater.isVersionNewer('1.7.0', '1.7.0'), false);
+
+  const assets = [
+    { name: 'Folio-v1.7.0-macOS-arm64.zip', browser_download_url: 'https://example.com/mac.zip', size: 10 },
+    { name: 'Folio-v1.7.0-Windows-x64-experimental-setup.exe', browser_download_url: 'https://example.com/win.exe', size: 20 },
+    { name: 'Folio-v1.7.0-Windows-x64-experimental-portable.zip', browser_download_url: 'https://example.com/win.zip', size: 21 },
+    { name: 'Folio-v1.7.0-Linux-x86_64-experimental.AppImage', browser_download_url: 'https://example.com/lin.AppImage', size: 30 },
+    { name: 'Folio-v1.7.0-Linux-x86_64-experimental.deb', browser_download_url: 'https://example.com/lin.deb', size: 31 }
+  ];
+  assert.equal(updater.selectAssetForPlatform(assets, 'win32').name, 'Folio-v1.7.0-Windows-x64-experimental-setup.exe');
+  assert.equal(updater.selectAssetForPlatform(assets, 'linux').name, 'Folio-v1.7.0-Linux-x86_64-experimental.AppImage');
+  assert.equal(updater.selectAssetForPlatform(assets, 'darwin').name, 'Folio-v1.7.0-macOS-arm64.zip');
+});

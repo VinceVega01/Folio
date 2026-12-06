@@ -38,3 +38,30 @@ jobs:
           fi
           codesign --verify --deep --strict "${RUNNER_TEMP}/Folio.app"
           echo "Verified Folio.app v${ACTUAL_VERSION}"
+
+  test-desktop:
+    name: Test Desktop (Windows & Linux Core)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Verify version sync with AppVersion.swift
+        working-directory: desktop
+        run: node scripts/sync-version.js --check
+
+      - name: Run unit tests
+        working-directory: desktop
+        run: npm test

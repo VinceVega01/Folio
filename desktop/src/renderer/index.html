@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' folio-media:; img-src 'self' folio-media: https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' folio-media: data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Folio — Bücher- & Manga-Verwaltung</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="../../assets/icon.png" alt="Folio" class="brand-icon">
+        <div class="brand-text">
+          <div class="brand-title">Folio</div>
+          <div class="brand-badge">Experimentell</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-section-header">
+        <span>Buchtypen</span>
+        <div class="sidebar-section-actions">
+          <button class="icon-btn" id="btn-cat-sort" title="Buchtypen sortieren">⇅</button>
+          <button class="icon-btn" id="btn-cat-add" title="Neue Kategorie erstellen">＋</button>
+        </div>
+      </div>
+      <div class="sidebar-categories" id="sidebar-categories"></div>
+
+      <div class="sidebar-footer">
+        <button class="nav-item" id="nav-settings">
+          <span class="nav-icon">⚙</span>
+          <span class="nav-label">Einstellungen</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="scan-bar" id="scan-bar">
+          <button class="arm-btn" id="btn-arm-scanner" title="Dauer-Scan-Modus umschalten">
+            <span class="arm-dot"></span>
+            <span id="arm-label">Scanner aktiv</span>
+          </button>
+          <input type="text" id="isbn-input" class="isbn-input" placeholder="ISBN scannen oder eingeben … (z. B. 9783551756510)" autocomplete="off">
+          <button class="btn primary" id="btn-scan-submit">Hinzufügen</button>
+          <button class="btn" id="btn-batch-import" title="Mehrere ISBNs auf einmal importieren">Stapel</button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-wrap">
+            <input type="search" id="local-search-input" class="search-input" placeholder="Sammlung durchsuchen …" autocomplete="off">
+            <div class="search-suggestions hidden" id="search-suggestions"></div>
+          </div>
+          <button class="btn" id="btn-online-search" title="Online nach Büchern suchen (Strg+K)">🌐 Online suchen</button>
+          <div class="segmented" id="view-mode-toggle" title="Ansicht">
+            <button data-mode="grid" class="active">Regal</button>
+            <button data-mode="list">Liste</button>
+          </div>
+          <select id="sort-select" class="select-compact" title="Sortierung">
+            <option value="seriesAndVolume">Reihe &amp; Band</option>
+            <option value="titleAsc">Titel (A–Z)</option>
+            <option value="authorAsc">Autor (A–Z)</option>
+            <option value="addedDesc">Zuletzt gescannt</option>
+            <option value="typeAsc">Buchtyp</option>
+            <option value="yearDesc">Erscheinungsjahr</option>
+          </select>
+          <button class="btn" id="btn-export-menu" title="Exportieren &amp; Backup (Strg+E)">⬇ Export</button>
+          <button class="icon-btn" id="btn-check-updates" title="Nach Updates suchen">↻</button>
+        </div>
+      </header>
+
+      <div id="experimental-banner" class="experimental-banner">
+        <span>⚠ <strong>Experimentelle Desktop-Version</strong> für Windows &amp; Linux — deine Backups (.json) sind 100 % kompatibel zur macOS-Version.</span>
+        <button class="icon-btn small" id="btn-dismiss-banner" title="Hinweis ausblenden">✕</button>
+      </div>
+
+      <main class="content-pane" id="content-pane"></main>
+    </div>
+  </div>
+
+  <div id="version-pill" class="version-pill" title="Nach Updates suchen">v1.7.0 · Experimentell</div>
+  <div id="toast-container" class="toast-container"></div>
+  <div id="context-menu" class="context-menu hidden"></div>
+  <div id="modal-root"></div>
+
+  <script src="icons.js"></script>
+  <script src="sound.js"></script>
+  <script src="views-books.js"></script>
+  <script src="views-series.js"></script>
+  <script src="views-stats.js"></script>
+  <script src="views-settings.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

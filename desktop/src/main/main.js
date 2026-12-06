@@ -1,0 +1,816 @@
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
+const { pathToFileURL } = require('url');
+
+const pkg = require('../../package.json');
+const { BookDatabase } = require('../core/database');
+const isbnUtils = require('../core/isbnUtils');
+const volumeParser = require('../core/volumeParser');
+const seriesAnalyzer = require('../core/seriesAnalyzer');
+const metadataService = require('../core/metadataService');
+const exporter = require('../core/exporter');
+const autoBackup = require('../core/autoBackup');
+const updater = require('../core/updater');
+const constants = require('../core/constants');
+
+let mainWindow = null;
+let db = null;
+let autoBackupDebounceTimer = null;
+
+// Register custom protocol for fast local cover & sound loading
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'folio-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+]);
+
+function getDataDirectory() {
+  return path.join(app.getPath('appData'), 'Folio');
+}
+
+function broadcastStateChanged() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('folio:state-changed');
+  }
+}
+
+function scheduleAutoBackupIfNeeded() {
+  if (!db) return;
+  const settings = db.loadSettings();
+  const cfg = settings.autoBackup || {};
+  if (!cfg.enabled || !cfg.folderPath || cfg.frequency !== 'on_change') return;
+
+  if (autoBackupDebounceTimer) clearTimeout(autoBackupDebounceTimer);
+  autoBackupDebounceTimer = setTimeout(() => {
+    try {
+      const result = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
+      settings.autoBackup.lastBackupAt = result.backupAt;
+      settings.autoBackup.lastBackupStatus = `Gesichert (${result.bookCount} Bücher)`;
+      db.saveSettings(settings);
+      broadcastStateChanged();
+    } catch (err) {
+      settings.autoBackup.lastBackupStatus = `Fehler: ${err.message}`;
+      db.saveSettings(settings);
+    }
+  }, 3000);
+}
+
+function createWindow() {
+  const iconPath = path.join(__dirname, '../../assets/icon.png');
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'Folio',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+
+  const menuTemplate = [
+    {
+      label: 'Datei',
+      submenu: [
+        {
+          label: 'Exportieren …',
+          accelerator: 'CmdOrCtrl+E',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'open-export')
+        },
+        {
+          label: 'JSON-Backup sichern …',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'backup-json')
+        },
+        {
+          label: 'JSON-Backup wiederherstellen …',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'restore-json')
+        },
+        { type: 'separator' },
+        { role: 'quit', label: 'Beenden' }
+      ]
+    },
+    {
+      label: 'Bearbeiten',
+      submenu: [
+        { role: 'undo', label: 'Rückgängig' },
+        { role: 'redo', label: 'Wiederholen' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Ausschneiden' },
+        { role: 'copy', label: 'Kopieren' },
+        { role: 'paste', label: 'Einfügen' },
+        { role: 'selectAll', label: 'Alles auswählen' }
+      ]
+    },
+    {
+      label: 'Bücher',
+      submenu: [
+        {
+          label: 'Online suchen …',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'open-online-search')
+        },
+        {
+          label: 'Stapel-Import …',
+          accelerator: 'CmdOrCtrl+I',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'open-batch-import')
+        },
+        {
+          label: 'Einstellungen',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'open-settings')
+        }
+      ]
+    },
+    {
+      label: 'Ansicht',
+      submenu: [
+        { role: 'reload', label: 'Neu laden' },
+        { role: 'toggleDevTools', label: 'Entwicklerwerkzeuge' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: 'Originalgröße' },
+        { role: 'zoomIn', label: 'Vergrößern' },
+        { role: 'zoomOut', label: 'Verkleinern' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Vollbild' }
+      ]
+    },
+    {
+      label: 'Hilfe',
+      submenu: [
+        {
+          label: 'Nach Updates suchen …',
+          click: () => mainWindow?.webContents.send('folio:menu-action', 'check-updates')
+        },
+        {
+          label: 'Feedback senden (Google Forms)',
+          click: () => shell.openExternal(constants.FEEDBACK_URL)
+        },
+        {
+          label: 'GitHub Releases öffnen',
+          click: () => shell.openExternal(constants.RELEASES_PAGE_URL)
+        }
+      ]
+    }
+  ];
+
+  const menu = Menu.buildFromTemplate(menuTemplate);
+  Menu.setApplicationMenu(menu);
+}
+
+function getAllStatePayload() {
+  const books = db.fetchAllBooks();
+  const seriesMeta = db.fetchAllSeriesMeta();
+  const categories = db.fetchCategories(false);
+  const deletedBuiltIns = db.fetchDeletedBuiltInCategoryIDs();
+  const settings = db.loadSettings();
+  const seriesGroups = seriesAnalyzer.analyze(books, seriesMeta);
+
+  return {
+    appVersion: pkg.version,
+    platform: process.platform,
+    arch: process.arch,
+    dataDirectory: db.appSupportDirectory,
+    books,
+    seriesMeta,
+    categories,
+    deletedBuiltIns,
+    seriesGroups,
+    settings,
+    constants: {
+      CATEGORY_COLORS: constants.CATEGORY_COLORS,
+      CURATED_SYMBOLS: constants.CURATED_SYMBOLS,
+      BOOK_ORDER_STORES: constants.BOOK_ORDER_STORES,
+      LOOKUP_STATUS_LABELS: constants.LOOKUP_STATUS_LABELS,
+      FEEDBACK_URL: constants.FEEDBACK_URL,
+      RELEASES_PAGE_URL: constants.RELEASES_PAGE_URL,
+      REPOSITORY_URL: constants.REPOSITORY_URL
+    }
+  };
+}
+
+function registerIPC() {
+  ipcMain.handle('folio:get-state', () => getAllStatePayload());
+
+  ipcMain.handle('folio:save-settings', (_, nextSettings) => {
+    const current = db.loadSettings();
+    const merged = {
+      ...current,
+      ...nextSettings,
+      soundSettings: { ...current.soundSettings, ...(nextSettings.soundSettings || {}) },
+      autoBackup: { ...current.autoBackup, ...(nextSettings.autoBackup || {}) }
+    };
+    db.saveSettings(merged);
+    return merged;
+  });
+
+  ipcMain.handle('folio:scan-isbn', async (_, rawCode) => {
+    const norm = isbnUtils.normalize(rawCode);
+    if (!norm) {
+      return { status: 'invalid', message: `Ungültige ISBN: ${rawCode}` };
+    }
+
+    const existing = db.fetchAllBooks().find((b) => b.isbn === norm);
+    const settings = db.loadSettings();
+
+    if (existing) {
+      if (settings.incrementOnDuplicate) {
+        const updated = {
+          ...existing,
+          quantity: (Number(existing.quantity) || 1) + 1,
+          updatedAt: new Date().toISOString()
+        };
+        db.upsertBook(updated);
+        scheduleAutoBackupIfNeeded();
+        return { status: 'duplicate_incremented', book: updated };
+      }
+      return { status: 'duplicate', book: existing };
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const meta = await metadataService.lookupByISBN(norm);
+
+    if (!meta) {
+      const placeholder = {
+        id,
+        isbn: norm,
+        title: `Unbekanntes Buch (${norm})`,
+        subtitle: '',
+        authors: '',
+        publisher: '',
+        publishedYear: '',
+        language: '',
+        pageCount: null,
+        categoryID: 'sonstiges',
+        defaultCategoryID: 'sonstiges',
+        isCategoryLocked: false,
+        seriesName: '',
+        volumeNumber: null,
+        volumeEndNumber: null,
+        quantity: 1,
+        coverURL: '',
+        coverFilename: '',
+        synopsis: '',
+        notes: '',
+        isFavorite: false,
+        lookupStatus: 'needs_review',
+        source: '',
+        addedAt: now,
+        updatedAt: now
+      };
+      db.upsertBook(placeholder);
+      scheduleAutoBackupIfNeeded();
+      return { status: 'not_found', book: placeholder };
+    }
+
+    let coverFilename = '';
+    if (meta.coverBuffer) {
+      coverFilename = db.saveCoverBuffer(id, meta.coverBuffer);
+    }
+
+    const newBook = {
+      id,
+      isbn: norm,
+      title: meta.title,
+      subtitle: meta.subtitle || '',
+      authors: meta.authors || '',
+      publisher: meta.publisher || '',
+      publishedYear: meta.publishedYear || '',
+      language: meta.language || '',
+      pageCount: meta.pageCount ?? null,
+      categoryID: meta.bookType || 'sonstiges',
+      defaultCategoryID: meta.bookType || 'sonstiges',
+      isCategoryLocked: false,
+      seriesName: meta.seriesName || '',
+      volumeNumber: meta.volumeNumber ?? null,
+      volumeEndNumber: meta.volumeEndNumber ?? null,
+      quantity: 1,
+      coverURL: meta.coverURL || '',
+      coverFilename,
+      synopsis: meta.synopsis || '',
+      notes: '',
+      isFavorite: false,
+      lookupStatus: 'resolved',
+      source: meta.source || '',
+      addedAt: now,
+      updatedAt: now
+    };
+    db.upsertBook(newBook);
+    scheduleAutoBackupIfNeeded();
+    return { status: 'added', book: newBook };
+  });
+
+  ipcMain.handle('folio:batch-import', async (event, rawText) => {
+    const isbns = isbnUtils.extractISBNs(rawText);
+    const existingSet = new Set(db.fetchAllBooks().map((b) => b.isbn));
+    let added = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (let i = 0; i < isbns.length; i++) {
+      const isbn = isbns[i];
+      event.sender.send('folio:batch-progress', {
+        current: i + 1,
+        total: isbns.length,
+        isbn
+      });
+
+      if (existingSet.has(isbn)) {
+        skipped += 1;
+        continue;
+      }
+      const id = crypto.randomUUID();
+      const now = new Date().toISOString();
+      try {
+        const meta = await metadataService.lookupByISBN(isbn);
+        let coverFilename = '';
+        if (meta && meta.coverBuffer) {
+          coverFilename = db.saveCoverBuffer(id, meta.coverBuffer);
+        }
+        const book = meta
+          ? {
+              id,
+              isbn,
+              title: meta.title,
+              subtitle: meta.subtitle || '',
+              authors: meta.authors || '',
+              publisher: meta.publisher || '',
+              publishedYear: meta.publishedYear || '',
+              language: meta.language || '',
+              pageCount: meta.pageCount ?? null,
+              categoryID: meta.bookType || 'sonstiges',
+              defaultCategoryID: meta.bookType || 'sonstiges',
+              isCategoryLocked: false,
+              seriesName: meta.seriesName || '',
+              volumeNumber: meta.volumeNumber ?? null,
+              volumeEndNumber: meta.volumeEndNumber ?? null,
+              quantity: 1,
+              coverURL: meta.coverURL || '',
+              coverFilename,
+              synopsis: meta.synopsis || '',
+              notes: '',
+              isFavorite: false,
+              lookupStatus: 'resolved',
+              source: meta.source || '',
+              addedAt: now,
+              updatedAt: now
+            }
+          : {
+              id,
+              isbn,
+              title: `Unbekanntes Buch (${isbn})`,
+              categoryID: 'sonstiges',
+              defaultCategoryID: 'sonstiges',
+              lookupStatus: 'needs_review',
+              quantity: 1,
+              addedAt: now,
+              updatedAt: now
+            };
+        db.upsertBook(book);
+        existingSet.add(isbn);
+        if (meta) added += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+
+    scheduleAutoBackupIfNeeded();
+    return { total: isbns.length, added, skipped, failed };
+  });
+
+  ipcMain.handle('folio:upsert-book', (_, book) => {
+    const next = { ...book, updatedAt: new Date().toISOString() };
+    db.upsertBook(next);
+    scheduleAutoBackupIfNeeded();
+    return next;
+  });
+
+  ipcMain.handle('folio:upsert-books', (_, books) => {
+    const now = new Date().toISOString();
+    const list = (books || []).map((b) => ({ ...b, updatedAt: now }));
+    db.upsertBooks(list);
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:delete-books', (_, ids) => {
+    const all = db.fetchAllBooks();
+    const idSet = new Set(ids || []);
+    for (const b of all) {
+      if (idSet.has(b.id) && b.coverFilename) {
+        db.deleteCoverFile(b.coverFilename);
+      }
+    }
+    db.deleteBooks(ids || []);
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:refresh-book-online', async (_, bookId) => {
+    const book = db.fetchAllBooks().find((b) => b.id === bookId);
+    if (!book || !book.isbn) return null;
+    const meta = await metadataService.lookupByISBN(book.isbn);
+    if (!meta) return null;
+
+    let coverFilename = book.coverFilename;
+    if (meta.coverBuffer) {
+      coverFilename = db.saveCoverBuffer(book.id, meta.coverBuffer);
+    }
+
+    const preserveCat = book.isCategoryLocked;
+    const updated = {
+      ...book,
+      title: meta.title || book.title,
+      subtitle: meta.subtitle || book.subtitle,
+      authors: meta.authors || book.authors,
+      publisher: meta.publisher || book.publisher,
+      publishedYear: meta.publishedYear || book.publishedYear,
+      language: meta.language || book.language,
+      pageCount: meta.pageCount ?? book.pageCount,
+      defaultCategoryID: meta.bookType || book.defaultCategoryID || 'sonstiges',
+      categoryID: preserveCat ? book.categoryID : (meta.bookType || book.categoryID),
+      seriesName: meta.seriesName || book.seriesName,
+      volumeNumber: meta.volumeNumber ?? book.volumeNumber,
+      volumeEndNumber: meta.volumeEndNumber ?? book.volumeEndNumber,
+      coverURL: meta.coverURL || book.coverURL,
+      coverFilename,
+      synopsis: meta.synopsis || book.synopsis,
+      lookupStatus: 'resolved',
+      source: meta.source || book.source,
+      updatedAt: new Date().toISOString()
+    };
+    db.upsertBook(updated);
+    scheduleAutoBackupIfNeeded();
+    return updated;
+  });
+
+  ipcMain.handle('folio:fetch-synopsis', async (_, bookId) => {
+    const book = db.fetchAllBooks().find((b) => b.id === bookId);
+    if (!book) return '';
+    if (book.synopsis && book.synopsis.trim()) return book.synopsis;
+    const syn = await metadataService.fetchSynopsis({
+      isbn: book.isbn,
+      title: book.title,
+      author: book.authors,
+      language: book.language
+    });
+    if (syn) {
+      db.upsertBook({ ...book, synopsis: syn, updatedAt: new Date().toISOString() });
+      scheduleAutoBackupIfNeeded();
+      return syn;
+    }
+    return '';
+  });
+
+  ipcMain.handle('folio:search-online', async (_, { query, language }) => {
+    return metadataService.searchOnline(query, language);
+  });
+
+  ipcMain.handle('folio:add-online-result', async (_, item) => {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    let enriched = { ...item };
+
+    if (item.isbn) {
+      const full = await metadataService.lookupByISBN(item.isbn);
+      if (full) {
+        enriched = { ...enriched, ...full };
+      }
+    }
+
+    let coverFilename = '';
+    if (enriched.coverBuffer) {
+      coverFilename = db.saveCoverBuffer(id, enriched.coverBuffer);
+    } else if (enriched.coverURL) {
+      try {
+        const resp = await fetch(enriched.coverURL);
+        if (resp.ok) {
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.length > 1500) coverFilename = db.saveCoverBuffer(id, buf);
+        }
+      } catch {
+        // ignore cover failure
+      }
+    }
+
+    const cat = enriched.bookType || 'sonstiges';
+    const book = {
+      id,
+      isbn: enriched.isbn || '',
+      title: enriched.title,
+      subtitle: enriched.subtitle || '',
+      authors: enriched.authors || '',
+      publisher: enriched.publisher || '',
+      publishedYear: enriched.publishedYear || '',
+      language: enriched.language || '',
+      pageCount: enriched.pageCount ?? null,
+      categoryID: cat,
+      defaultCategoryID: cat,
+      isCategoryLocked: false,
+      seriesName: enriched.seriesName || '',
+      volumeNumber: enriched.volumeNumber ?? null,
+      volumeEndNumber: enriched.volumeEndNumber ?? null,
+      quantity: 1,
+      coverURL: enriched.coverURL || '',
+      coverFilename,
+      synopsis: enriched.synopsis || '',
+      notes: '',
+      isFavorite: false,
+      lookupStatus: 'resolved',
+      source: enriched.source || 'Online-Suche',
+      addedAt: now,
+      updatedAt: now
+    };
+    db.upsertBook(book);
+    scheduleAutoBackupIfNeeded();
+    return book;
+  });
+
+  // Series Meta & Total Lookup
+  ipcMain.handle('folio:upsert-series-meta', (_, meta) => {
+    db.upsertSeriesMeta(meta);
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:rename-series', (_, { oldSeriesKey, newSeriesName }) => {
+    const cleanNew = String(newSeriesName || '').trim();
+    if (!cleanNew) return false;
+    const all = db.fetchAllBooks();
+    const affected = all
+      .filter((b) => volumeParser.seriesKey(b.seriesName) === oldSeriesKey)
+      .map((b) => ({ ...b, seriesName: cleanNew, updatedAt: new Date().toISOString() }));
+    db.upsertBooks(affected);
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:lookup-series-total', async (_, { seriesName, bookType }) => {
+    return metadataService.lookupSeriesTotal(seriesName, bookType);
+  });
+
+  ipcMain.handle('folio:resolve-order-url', async (_, { group, volumeNumber, storeId }) => {
+    const preferredPublisher = (group.books || []).map((b) => b.publisher).find(Boolean) || '';
+    const preferredLanguage = (group.books || []).map((b) => b.language).find(Boolean) || '';
+    const isbn = await metadataService.resolvePrintISBN({
+      seriesName: group.name,
+      volumeNumber,
+      preferredPublisher,
+      preferredAuthor: group.primaryAuthor || '',
+      preferredLanguage
+    });
+
+    const query = isbn || metadataService.buildFallbackSearchQuery({
+      seriesName: group.name,
+      volumeNumber,
+      author: group.primaryAuthor || '',
+      bookType: group.dominantCategoryID || 'sonstiges'
+    });
+    const url = metadataService.buildOrderURL(storeId, query);
+    return { isbn, query, url };
+  });
+
+  // Categories
+  ipcMain.handle('folio:upsert-category', (_, category) => {
+    db.upsertCategory(category);
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:delete-category', (_, { categoryId, moveTargetId }) => {
+    db.deleteCategory(categoryId, moveTargetId || 'sonstiges');
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  ipcMain.handle('folio:restore-builtin-categories', () => {
+    db.restoreBuiltInCategories();
+    scheduleAutoBackupIfNeeded();
+    return true;
+  });
+
+  // Exports & Backups
+  ipcMain.handle('folio:export-file', async (_, { format, includeCovers }) => {
+    const extMap = { ods: 'ods', xlsx: 'xlsx', csv: 'csv' };
+    const labelMap = {
+      ods: 'LibreOffice-Tabelle (.ods)',
+      xlsx: 'Excel-Tabelle (.xlsx)',
+      csv: 'CSV-Tabelle (.csv)'
+    };
+    const ext = extMap[format] || 'csv';
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'Sammlung exportieren',
+      defaultPath: path.join(app.getPath('documents'), `Folio-Sammlung.${ext}`),
+      filters: [{ name: labelMap[format] || 'Export', extensions: [ext] }]
+    });
+    if (canceled || !filePath) return { canceled: true };
+
+    const books = db.fetchAllBooks();
+    const seriesMeta = db.fetchAllSeriesMeta();
+    const categories = db.fetchCategories(false);
+    const categoryLookup = Object.fromEntries(categories.map((c) => [c.id, c]));
+    const seriesGroups = seriesAnalyzer.analyze(books, seriesMeta);
+
+    const coverBufferProvider = (book) => {
+      const p = db.getCoverPath(book.coverFilename);
+      return p ? fs.readFileSync(p) : null;
+    };
+
+    if (format === 'csv') {
+      const count = exporter.exportCSV({
+        books,
+        toPath: filePath,
+        includeCovers,
+        coverPathProvider: (b) => db.getCoverPath(b.coverFilename),
+        categoryLookup
+      });
+      return { canceled: false, filePath, coverCount: count };
+    }
+
+    if (format === 'ods') {
+      const buf = exporter.makeODS(books, seriesGroups, { includeCovers, coverBufferProvider, categoryLookup });
+      fs.writeFileSync(filePath, buf);
+      return { canceled: false, filePath };
+    }
+
+    const buf = exporter.makeXLSX(books, seriesGroups, { includeCovers, coverBufferProvider, categoryLookup });
+    fs.writeFileSync(filePath, buf);
+    return { canceled: false, filePath };
+  });
+
+  ipcMain.handle('folio:export-json-backup', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: 'JSON-Backup speichern',
+      defaultPath: path.join(app.getPath('documents'), `Folio-Backup-${new Date().toISOString().slice(0, 10)}.json`),
+      filters: [{ name: 'Folio JSON-Backup', extensions: ['json'] }]
+    });
+    if (canceled || !filePath) return { canceled: true };
+
+    const data = exporter.makeJSONBackup({
+      appVersion: pkg.version,
+      books: db.fetchAllBooks(),
+      seriesMeta: db.fetchAllSeriesMeta(),
+      categories: db.fetchCategories(false),
+      deletedBuiltInCategoryIDs: db.fetchDeletedBuiltInCategoryIDs()
+    });
+    fs.writeFileSync(filePath, data);
+    return { canceled: false, filePath };
+  });
+
+  ipcMain.handle('folio:import-json-backup', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'JSON-Backup wiederherstellen',
+      properties: ['openFile'],
+      filters: [{ name: 'Folio JSON-Backup', extensions: ['json'] }]
+    });
+    if (canceled || !filePaths || filePaths.length === 0) return { canceled: true };
+
+    const payload = exporter.parseJSONBackup(fs.readFileSync(filePaths[0]));
+
+    if (Array.isArray(payload.categories)) {
+      payload.categories.forEach((cat, idx) => db.upsertCategory(cat, idx));
+    }
+    if (Array.isArray(payload.deletedBuiltInCategoryIDs)) {
+      db.markBuiltInCategoriesDeleted(payload.deletedBuiltInCategoryIDs);
+    }
+    db.upsertBooks(payload.books);
+    for (const meta of payload.seriesMeta || []) {
+      db.upsertSeriesMeta(meta);
+    }
+    scheduleAutoBackupIfNeeded();
+    return { canceled: false, bookCount: payload.books.length };
+  });
+
+  ipcMain.handle('folio:pick-folder', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Backup-Ordner wählen',
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (canceled || !filePaths || !filePaths[0]) return null;
+    return filePaths[0];
+  });
+
+  ipcMain.handle('folio:run-autobackup-now', () => {
+    const settings = db.loadSettings();
+    const res = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
+    settings.autoBackup.lastBackupAt = res.backupAt;
+    settings.autoBackup.lastBackupStatus = `Gesichert (${res.bookCount} Bücher)`;
+    db.saveSettings(settings);
+    return settings.autoBackup;
+  });
+
+  ipcMain.handle('folio:pick-custom-sound', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: 'Eigene Sound-Datei wählen',
+      properties: ['openFile'],
+      filters: [{ name: 'Audiodateien', extensions: ['mp3', 'wav', 'ogg', 'm4a'] }]
+    });
+    if (canceled || !filePaths || !filePaths[0]) return null;
+    const src = filePaths[0];
+    const ext = path.extname(src) || '.mp3';
+    const destName = `${crypto.randomUUID()}${ext}`;
+    fs.copyFileSync(src, path.join(db.soundsDirectory, destName));
+    return { filename: destName, originalName: path.basename(src) };
+  });
+
+  ipcMain.handle('folio:open-external', (_, rawUrl) => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(parsed.toString());
+        return true;
+      }
+    } catch {
+      // ignore invalid url
+    }
+    return false;
+  });
+
+  ipcMain.handle('folio:open-data-dir', () => {
+    shell.openPath(db.appSupportDirectory);
+    return true;
+  });
+
+  ipcMain.handle('folio:check-updates', async () => {
+    return updater.checkLatestRelease(pkg.version, process.platform);
+  });
+
+  ipcMain.handle('folio:missing-volumes-text', () => {
+    const groups = seriesAnalyzer.analyze(db.fetchAllBooks(), db.fetchAllSeriesMeta());
+    return exporter.makeMissingVolumesText(groups);
+  });
+}
+
+app.whenReady().then(async () => {
+  db = new BookDatabase(getDataDirectory());
+  await db.open();
+
+  protocol.handle('folio-media', (request) => {
+    const url = new URL(request.url);
+    const kind = url.hostname;
+    const filename = path.basename(decodeURIComponent(url.pathname));
+    const baseDir = kind === 'sounds' ? db.soundsDirectory : db.coversDirectory;
+    const target = path.join(baseDir, filename);
+    if (!fs.existsSync(target)) {
+      return new Response('Not found', { status: 404 });
+    }
+    return net.fetch(pathToFileURL(target).toString());
+  });
+
+  registerIPC();
+  createWindow();
+
+  const settings = db.loadSettings();
+  if (autoBackup.shouldRunScheduledBackup(settings.autoBackup)) {
+    try {
+      const res = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
+      settings.autoBackup.lastBackupAt = res.backupAt;
+      settings.autoBackup.lastBackupStatus = `Gesichert (${res.bookCount} Bücher)`;
+      db.saveSettings(settings);
+    } catch {
+      // ignore startup backup error
+    }
+  }
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('before-quit', () => {
+  if (autoBackupDebounceTimer) clearTimeout(autoBackupDebounceTimer);
+  if (db) {
+    try {
+      const settings = db.loadSettings();
+      const cfg = settings.autoBackup || {};
+      if (cfg.enabled && cfg.folderPath && cfg.frequency === 'on_exit') {
+        const res = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
+        settings.autoBackup.lastBackupAt = res.backupAt;
+        settings.autoBackup.lastBackupStatus = `Gesichert (${res.bookCount} Bücher)`;
+        db.saveSettings(settings);
+      }
+    } catch {
+      // ignore exit backup error
+    }
+    db.close();
+  }
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});

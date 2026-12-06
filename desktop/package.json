@@ -1,0 +1,83 @@
+{
+  "name": "folio-desktop",
+  "productName": "Folio",
+  "version": "1.7.0",
+  "description": "Folio — Bücher- & Manga-Verwaltung (Experimentelle Desktop-Version für Windows & Linux)",
+  "homepage": "https://github.com/VinceVega01/Folio",
+  "license": "MIT",
+  "author": "VinceVega01 <69795897+VinceVega01@users.noreply.github.com>",
+  "main": "src/main/main.js",
+  "scripts": {
+    "sync-version": "node scripts/sync-version.js",
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "dist:win": "node scripts/sync-version.js && electron-builder --win --x64 --publish never",
+    "dist:linux": "node scripts/sync-version.js && electron-builder --linux --x64 --publish never"
+  },
+  "dependencies": {
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "io.github.vincevega01.folio",
+    "productName": "Folio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "node_modules/sql.js/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "artifactName": "Folio-v${version}-Windows-x64-experimental-setup.${ext}"
+    },
+    "zip": {
+      "artifactName": "Folio-v${version}-Windows-x64-experimental-portable.${ext}"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Utility",
+      "maintainer": "VinceVega01 <69795897+VinceVega01@users.noreply.github.com>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Folio-v${version}-Linux-x86_64-experimental.${ext}"
+    }
+  }
+}

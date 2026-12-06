@@ -5,14 +5,27 @@ on:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'Which platforms to build and upload'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - desktop-only
+          - macos-only
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    name: Build & Publish macOS Release
-    runs-on: macos-latest
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
 
     steps:
       - name: Checkout repository
@@ -33,6 +46,25 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
 
+      - name: Ensure GitHub Release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release create "${TAG}" --title "Folio ${TAG}" --generate-notes
+          fi
+
+  release-macos:
+    name: Build & Upload macOS
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos-only'
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Run unit tests
         run: swift test
 
@@ -41,7 +73,7 @@ jobs:
 
       - name: Verify codesign and package release archive
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           codesign --verify --deep --strict "${RUNNER_TEMP}/Folio.app"
           ZIP_NAME="Folio-v${VERSION}-macOS-arm64.zip"
@@ -49,18 +81,131 @@ jobs:
           (cd "${RUNNER_TEMP}" && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
           cat "${RUNNER_TEMP}/${ZIP_NAME}.sha256"
 
-      - name: Upload assets to GitHub Release
+      - name: Upload macOS assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           ZIP_PATH="${RUNNER_TEMP}/Folio-v${VERSION}-macOS-arm64.zip"
-          SHA_PATH="${ZIP_PATH}.sha256"
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${ZIP_PATH}" "${SHA_PATH}" --clobber
-          else
-            gh release create "${TAG}" "${ZIP_PATH}" "${SHA_PATH}" \
-              --title "Folio ${TAG}" \
-              --generate-notes
+          gh release upload "${TAG}" "${ZIP_PATH}" "${ZIP_PATH}.sha256" --clobber
+
+  release-windows:
+    name: Build & Upload Windows (Experimental)
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only'
+    runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: desktop
+        shell: bash
+        run: npm ci
+
+      - name: Sync version and run unit tests
+        working-directory: desktop
+        shell: bash
+        run: |
+          node scripts/sync-version.js --check
+          npm test
+
+      - name: Build Windows installer & portable zip
+        working-directory: desktop
+        shell: bash
+        run: |
+          npm run dist:win
+          ls -la dist
+
+      - name: Package checksums and upload Windows assets
+        working-directory: desktop/dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          EXE_NAME="Folio-v${VERSION}-Windows-x64-experimental-setup.exe"
+          ZIP_NAME="Folio-v${VERSION}-Windows-x64-experimental-portable.zip"
+          if [[ ! -f "${EXE_NAME}" ]]; then
+            FOUND_EXE="$(ls *.exe | head -n 1)"
+            mv "${FOUND_EXE}" "${EXE_NAME}"
           fi
+          if [[ ! -f "${ZIP_NAME}" ]]; then
+            FOUND_ZIP="$(ls *.zip | head -n 1)"
+            mv "${FOUND_ZIP}" "${ZIP_NAME}"
+          fi
+          sha256sum "${EXE_NAME}" > "${EXE_NAME}.sha256"
+          sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256"
+          gh release upload "${TAG}" \
+            "${EXE_NAME}" "${EXE_NAME}.sha256" \
+            "${ZIP_NAME}" "${ZIP_NAME}.sha256" \
+            --clobber
+
+  release-linux:
+    name: Build & Upload Linux (Experimental)
+    needs: prepare
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Sync version and run unit tests
+        working-directory: desktop
+        run: |
+          node scripts/sync-version.js --check
+          npm test
+
+      - name: Build Linux AppImage & deb
+        working-directory: desktop
+        run: |
+          npm run dist:linux
+          ls -la dist
+
+      - name: Package checksums and upload Linux assets
+        working-directory: desktop/dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          APPIMAGE_NAME="Folio-v${VERSION}-Linux-x86_64-experimental.AppImage"
+          DEB_NAME="Folio-v${VERSION}-Linux-x86_64-experimental.deb"
+          if [[ ! -f "${APPIMAGE_NAME}" ]]; then
+            FOUND_APPIMAGE="$(ls *.AppImage | head -n 1)"
+            mv "${FOUND_APPIMAGE}" "${APPIMAGE_NAME}"
+          fi
+          if [[ ! -f "${DEB_NAME}" ]]; then
+            FOUND_DEB="$(ls *.deb | head -n 1)"
+            mv "${FOUND_DEB}" "${DEB_NAME}"
+          fi
+          sha256sum "${APPIMAGE_NAME}" > "${APPIMAGE_NAME}.sha256"
+          sha256sum "${DEB_NAME}" > "${DEB_NAME}.sha256"
+          gh release upload "${TAG}" \
+            "${APPIMAGE_NAME}" "${APPIMAGE_NAME}.sha256" \
+            "${DEB_NAME}" "${DEB_NAME}.sha256" \
+            --clobber
