@@ -66,11 +66,15 @@ struct SeriesView: View {
                                 category: vm.category(for: group.dominantCategoryID),
                                 database: vm.database,
                                 isDetectingTotal: vm.detectingSeriesKeys.contains(group.key),
+                                preferredStore: vm.preferredBookStore,
                                 onSelectBook: { book in
                                     vm.editingBook = book
                                 },
                                 onShowSynopsis: { book in
                                     vm.presentSynopsis(for: book)
+                                },
+                                onToggleFavorite: { book in
+                                    vm.toggleFavorite(for: book.id)
                                 },
                                 onAddMissingVolume: { volNum in
                                     let entry = MissingVolumeEntry(
@@ -83,6 +87,9 @@ struct SeriesView: View {
                                         isGapBetweenOwned: volNum < group.highestOwnedVolume
                                     )
                                     vm.createMissingVolumePlaceholder(entry: entry)
+                                },
+                                onOrderMissingVolume: { volNum, store in
+                                    vm.openOrderPage(for: group, volumeNumber: volNum, store: store)
                                 },
                                 onAutoDetectTotal: {
                                     Task {
@@ -137,9 +144,12 @@ private struct SeriesCardView: View {
     let category: BookCategory
     let database: BookDatabase
     let isDetectingTotal: Bool
+    let preferredStore: BookOrderStore
     let onSelectBook: (Book) -> Void
     let onShowSynopsis: (Book) -> Void
+    let onToggleFavorite: (Book) -> Void
     let onAddMissingVolume: (Int) -> Void
+    let onOrderMissingVolume: (Int, BookOrderStore) -> Void
     let onAutoDetectTotal: () -> Void
     let onEditSettings: () -> Void
     let onMergeSeries: () -> Void
@@ -287,6 +297,30 @@ private struct SeriesCardView: View {
                                     onAddMissingVolume(slot.number)
                                 }
                             }
+                            .contextMenu {
+                                if !slot.isOwned {
+                                    Button {
+                                        onOrderMissingVolume(slot.number, preferredStore)
+                                    } label: {
+                                        Label("Band \(slot.number) bei \(preferredStore.shortName) bestellen", systemImage: "cart")
+                                    }
+                                    Menu("In anderem Shop suchen") {
+                                        ForEach(BookOrderStore.allCases) { store in
+                                            Button {
+                                                onOrderMissingVolume(slot.number, store)
+                                            } label: {
+                                                Label(store.displayName, systemImage: store.symbolName)
+                                            }
+                                        }
+                                    }
+                                    Divider()
+                                    Button {
+                                        onAddMissingVolume(slot.number)
+                                    } label: {
+                                        Label("Manuell eintragen …", systemImage: "square.and.pencil")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -351,6 +385,11 @@ private struct SeriesCardView: View {
                                 .font(.system(size: 12.5))
                                 .lineLimit(1)
                             Spacer()
+                            if book.isFavorite {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(red: 0.94, green: 0.65, blue: 0.10))
+                            }
                             if !book.isbn.isEmpty {
                                 Text(book.isbn)
                                     .font(.system(size: 10.5, design: .monospaced))
@@ -367,6 +406,14 @@ private struct SeriesCardView: View {
                         .background(Color.primary.opacity(0.03))
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .contextMenu {
+                            Button {
+                                onToggleFavorite(book)
+                            } label: {
+                                Label(
+                                    book.isFavorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
+                                    systemImage: book.isFavorite ? "star.slash" : "star.fill"
+                                )
+                            }
                             Button {
                                 onShowSynopsis(book)
                             } label: {

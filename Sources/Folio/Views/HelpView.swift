@@ -67,6 +67,26 @@ struct HelpView: View {
                         .labelsHidden()
                         .frame(width: 260)
                     }
+
+                    Divider().padding(.vertical, 3)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Bevorzugter Buchshop (Fehlende Bände)")
+                                .font(.system(size: 13))
+                            Text("Ermittelt automatisch die passende Print-ISBN (DNB) und öffnet direkte Shop-Links ohne Affiliate-Tracking.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Picker("Buchshop", selection: $vm.preferredBookStore) {
+                            ForEach(BookOrderStore.allCases) { store in
+                                Text(store.displayName).tag(store)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 210)
+                    }
                 }
 
                 // 2. Akustisches Feedback (Sounds & eigene MP3s)
@@ -249,14 +269,14 @@ struct HelpView: View {
                         }
                         Spacer()
                         Button {
-                            if let url = URL(string: "https://t.me/Vince_Vega01") {
+                            if let url = URL(string: "https://forms.gle/VXrBhvydxaypX7k47") {
                                 NSWorkspace.shared.open(url)
                             }
                         } label: {
                             Label("Feedback", systemImage: "paperplane")
                         }
                         .buttonStyle(.bordered)
-                        .help("Feedback oder Fragen über Telegram senden")
+                        .help("Feedback, Fehler oder Ideen über das Feedback-Formular senden")
 
                         Button {
                             NSWorkspace.shared.open(AppUpdateService.repositoryURL)
@@ -331,6 +351,15 @@ struct HelpView: View {
                     shortcutRow("⌘E", "Inventar als CSV exportieren")
                     shortcutRow("⌘⇧B", "JSON-Backup speichern")
                     shortcutRow("⌘,", "Einstellungen öffnen")
+                    Divider().padding(.vertical, 3)
+                    shortcutRow("⌘A", "Alle sichtbaren Bücher auswählen")
+                    shortcutRow("⇧+Klick", "Bereich von Büchern markieren")
+                    shortcutRow("⌘+Klick", "Einzelne Bücher zur Auswahl hinzufügen/entfernen")
+                    shortcutRow("←↑↓→", "Zwischen Büchern navigieren (mit ⇧ erweitern)")
+                    shortcutRow("⏎", "Ausgewähltes Buch bearbeiten")
+                    shortcutRow("Leertaste", "Klappentext des ausgewählten Buchs anzeigen")
+                    shortcutRow("⌫", "Ausgewählte Bücher löschen (mit Rückfrage)")
+                    shortcutRow("Esc", "Auswahl aufheben")
                 }
 
                 // 5. Barcode Scanner Setup & Offline Mode
@@ -411,7 +440,7 @@ struct HelpView: View {
                 .padding(.vertical, 2)
                 .background(Color.primary.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 5))
-                .frame(width: 68, alignment: .center)
+                .frame(width: 82, alignment: .center)
             Text(desc)
                 .font(.system(size: 12.5))
             Spacer()

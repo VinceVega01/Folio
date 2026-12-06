@@ -70,7 +70,8 @@ public final class BookDatabase {
                 updated_at REAL NOT NULL,
                 synopsis TEXT NOT NULL DEFAULT '',
                 default_category_id TEXT NOT NULL DEFAULT '',
-                is_category_locked INTEGER NOT NULL DEFAULT 0
+                is_category_locked INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
             CREATE INDEX IF NOT EXISTS idx_books_series ON books(series_name);
@@ -85,6 +86,9 @@ public final class BookDatabase {
         }
         if !bookCols.contains("is_category_locked") {
             try exec("ALTER TABLE books ADD COLUMN is_category_locked INTEGER NOT NULL DEFAULT 0;")
+        }
+        if !bookCols.contains("is_favorite") {
+            try exec("ALTER TABLE books ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;")
         }
 
         try exec("""
@@ -170,7 +174,8 @@ public final class BookDatabase {
                 SELECT id, isbn, title, subtitle, authors, publisher, published_year, language,
                        page_count, book_type, series_name, volume_number, volume_end_number,
                        quantity, cover_url, cover_filename, notes, lookup_status, source,
-                       added_at, updated_at, synopsis, default_category_id, is_category_locked
+                       added_at, updated_at, synopsis, default_category_id, is_category_locked,
+                       is_favorite
                 FROM books
                 ORDER BY added_at DESC;
             """
@@ -188,82 +193,120 @@ public final class BookDatabase {
         }
     }
 
+    private static let upsertBookSQL = """
+        INSERT INTO books (
+            id, isbn, title, subtitle, authors, publisher, published_year, language,
+            page_count, book_type, series_name, volume_number, volume_end_number,
+            quantity, cover_url, cover_filename, notes, lookup_status, source,
+            added_at, updated_at, synopsis, default_category_id, is_category_locked,
+            is_favorite
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            isbn = excluded.isbn,
+            title = excluded.title,
+            subtitle = excluded.subtitle,
+            authors = excluded.authors,
+            publisher = excluded.publisher,
+            published_year = excluded.published_year,
+            language = excluded.language,
+            page_count = excluded.page_count,
+            book_type = excluded.book_type,
+            series_name = excluded.series_name,
+            volume_number = excluded.volume_number,
+            volume_end_number = excluded.volume_end_number,
+            quantity = excluded.quantity,
+            cover_url = excluded.cover_url,
+            cover_filename = excluded.cover_filename,
+            notes = excluded.notes,
+            lookup_status = excluded.lookup_status,
+            source = excluded.source,
+            updated_at = excluded.updated_at,
+            synopsis = excluded.synopsis,
+            default_category_id = excluded.default_category_id,
+            is_category_locked = excluded.is_category_locked,
+            is_favorite = excluded.is_favorite;
+    """
+
     public func upsertBook(_ book: Book) {
         queue.sync {
-            let sql = """
-                INSERT INTO books (
-                    id, isbn, title, subtitle, authors, publisher, published_year, language,
-                    page_count, book_type, series_name, volume_number, volume_end_number,
-                    quantity, cover_url, cover_filename, notes, lookup_status, source,
-                    added_at, updated_at, synopsis, default_category_id, is_category_locked
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    isbn = excluded.isbn,
-                    title = excluded.title,
-                    subtitle = excluded.subtitle,
-                    authors = excluded.authors,
-                    publisher = excluded.publisher,
-                    published_year = excluded.published_year,
-                    language = excluded.language,
-                    page_count = excluded.page_count,
-                    book_type = excluded.book_type,
-                    series_name = excluded.series_name,
-                    volume_number = excluded.volume_number,
-                    volume_end_number = excluded.volume_end_number,
-                    quantity = excluded.quantity,
-                    cover_url = excluded.cover_url,
-                    cover_filename = excluded.cover_filename,
-                    notes = excluded.notes,
-                    lookup_status = excluded.lookup_status,
-                    source = excluded.source,
-                    updated_at = excluded.updated_at,
-                    synopsis = excluded.synopsis,
-                    default_category_id = excluded.default_category_id,
-                    is_category_locked = excluded.is_category_locked;
-            """
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-
-            bindText(stmt, 1, book.id.uuidString)
-            bindText(stmt, 2, book.isbn)
-            bindText(stmt, 3, book.title)
-            bindText(stmt, 4, book.subtitle)
-            bindText(stmt, 5, book.authors)
-            bindText(stmt, 6, book.publisher)
-            bindText(stmt, 7, book.publishedYear)
-            bindText(stmt, 8, book.language)
-            if let pages = book.pageCount {
-                sqlite3_bind_int(stmt, 9, Int32(pages))
-            } else {
-                sqlite3_bind_null(stmt, 9)
-            }
-            bindText(stmt, 10, book.categoryID)
-            bindText(stmt, 11, book.seriesName)
-            if let v = book.volumeNumber {
-                sqlite3_bind_double(stmt, 12, v)
-            } else {
-                sqlite3_bind_null(stmt, 12)
-            }
-            if let ve = book.volumeEndNumber {
-                sqlite3_bind_double(stmt, 13, ve)
-            } else {
-                sqlite3_bind_null(stmt, 13)
-            }
-            sqlite3_bind_int(stmt, 14, Int32(max(1, book.quantity)))
-            bindText(stmt, 15, book.coverURL)
-            bindText(stmt, 16, book.coverFilename)
-            bindText(stmt, 17, book.notes)
-            bindText(stmt, 18, book.lookupStatus.rawValue)
-            bindText(stmt, 19, book.source)
-            sqlite3_bind_double(stmt, 20, book.addedAt.timeIntervalSince1970)
-            sqlite3_bind_double(stmt, 21, book.updatedAt.timeIntervalSince1970)
-            bindText(stmt, 22, book.synopsis)
-            bindText(stmt, 23, book.defaultCategoryID)
-            sqlite3_bind_int(stmt, 24, book.isCategoryLocked ? 1 : 0)
-
-            sqlite3_step(stmt)
+            guard sqlite3_prepare_v2(db, Self.upsertBookSQL, -1, &stmt, nil) == SQLITE_OK else { return }
+            bindAndStepUpsert(stmt: stmt, book: book)
         }
+    }
+
+    public func upsertBooks(_ books: [Book]) {
+        guard !books.isEmpty else { return }
+        queue.sync {
+            do {
+                try exec("BEGIN IMMEDIATE TRANSACTION;")
+            } catch {
+                return
+            }
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, Self.upsertBookSQL, -1, &stmt, nil) == SQLITE_OK else {
+                try? exec("ROLLBACK;")
+                return
+            }
+            for book in books {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                if bindAndStepUpsert(stmt: stmt, book: book) != SQLITE_DONE {
+                    try? exec("ROLLBACK;")
+                    return
+                }
+            }
+            do {
+                try exec("COMMIT;")
+            } catch {
+                try? exec("ROLLBACK;")
+            }
+        }
+    }
+
+    @discardableResult
+    private func bindAndStepUpsert(stmt: OpaquePointer?, book: Book) -> Int32 {
+        bindText(stmt, 1, book.id.uuidString)
+        bindText(stmt, 2, book.isbn)
+        bindText(stmt, 3, book.title)
+        bindText(stmt, 4, book.subtitle)
+        bindText(stmt, 5, book.authors)
+        bindText(stmt, 6, book.publisher)
+        bindText(stmt, 7, book.publishedYear)
+        bindText(stmt, 8, book.language)
+        if let pages = book.pageCount {
+            sqlite3_bind_int(stmt, 9, Int32(pages))
+        } else {
+            sqlite3_bind_null(stmt, 9)
+        }
+        bindText(stmt, 10, book.categoryID)
+        bindText(stmt, 11, book.seriesName)
+        if let v = book.volumeNumber {
+            sqlite3_bind_double(stmt, 12, v)
+        } else {
+            sqlite3_bind_null(stmt, 12)
+        }
+        if let ve = book.volumeEndNumber {
+            sqlite3_bind_double(stmt, 13, ve)
+        } else {
+            sqlite3_bind_null(stmt, 13)
+        }
+        sqlite3_bind_int(stmt, 14, Int32(max(1, book.quantity)))
+        bindText(stmt, 15, book.coverURL)
+        bindText(stmt, 16, book.coverFilename)
+        bindText(stmt, 17, book.notes)
+        bindText(stmt, 18, book.lookupStatus.rawValue)
+        bindText(stmt, 19, book.source)
+        sqlite3_bind_double(stmt, 20, book.addedAt.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 21, book.updatedAt.timeIntervalSince1970)
+        bindText(stmt, 22, book.synopsis)
+        bindText(stmt, 23, book.defaultCategoryID)
+        sqlite3_bind_int(stmt, 24, book.isCategoryLocked ? 1 : 0)
+        sqlite3_bind_int(stmt, 25, book.isFavorite ? 1 : 0)
+
+        return sqlite3_step(stmt)
     }
 
     public func deleteBook(id: UUID) {
@@ -274,6 +317,38 @@ public final class BookDatabase {
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
             bindText(stmt, 1, id.uuidString)
             sqlite3_step(stmt)
+        }
+    }
+
+    public func deleteBooks(ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        queue.sync {
+            do {
+                try exec("BEGIN IMMEDIATE TRANSACTION;")
+            } catch {
+                return
+            }
+            let sql = "DELETE FROM books WHERE id = ?;"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                try? exec("ROLLBACK;")
+                return
+            }
+            for id in ids {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                bindText(stmt, 1, id.uuidString)
+                if sqlite3_step(stmt) != SQLITE_DONE {
+                    try? exec("ROLLBACK;")
+                    return
+                }
+            }
+            do {
+                try exec("COMMIT;")
+            } catch {
+                try? exec("ROLLBACK;")
+            }
         }
     }
 
@@ -578,6 +653,7 @@ public final class BookDatabase {
             coverFilename: colText(stmt, 15),
             synopsis: colText(stmt, 21),
             notes: colText(stmt, 16),
+            isFavorite: sqlite3_column_int(stmt, 24) != 0,
             lookupStatus: LookupStatus(rawValue: colText(stmt, 17)) ?? .resolved,
             source: colText(stmt, 18),
             addedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 19)),

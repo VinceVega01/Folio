@@ -42,6 +42,7 @@ public struct BookFilterCriteria: Equatable {
     public var selectedYear: String = ""
     public var onlyLockedCategory: Bool = false
     public var onlyMultipleCopies: Bool = false
+    public var onlyFavorites: Bool = false
     public var synopsisFilter: SynopsisFilterOption = .all
 
     public init(
@@ -53,6 +54,7 @@ public struct BookFilterCriteria: Equatable {
         selectedYear: String = "",
         onlyLockedCategory: Bool = false,
         onlyMultipleCopies: Bool = false,
+        onlyFavorites: Bool = false,
         synopsisFilter: SynopsisFilterOption = .all
     ) {
         self.titleQuery = titleQuery
@@ -63,6 +65,7 @@ public struct BookFilterCriteria: Equatable {
         self.selectedYear = selectedYear
         self.onlyLockedCategory = onlyLockedCategory
         self.onlyMultipleCopies = onlyMultipleCopies
+        self.onlyFavorites = onlyFavorites
         self.synopsisFilter = synopsisFilter
     }
 
@@ -73,6 +76,7 @@ public struct BookFilterCriteria: Equatable {
         if !selectedYear.isEmpty { count += 1 }
         if onlyLockedCategory { count += 1 }
         if onlyMultipleCopies { count += 1 }
+        if onlyFavorites { count += 1 }
         if synopsisFilter != .all { count += 1 }
         return count
     }
@@ -151,6 +155,10 @@ public struct BookFilterCriteria: Equatable {
         }
 
         if onlyMultipleCopies && book.quantity <= 1 {
+            return false
+        }
+
+        if onlyFavorites && !book.isFavorite {
             return false
         }
 

@@ -64,6 +64,18 @@ struct BookDetailSheet: View {
                     }
 
                     HStack(spacing: 8) {
+                        Button {
+                            draft.isFavorite.toggle()
+                        } label: {
+                            Label(
+                                draft.isFavorite ? "Favorit" : "Als Favorit",
+                                systemImage: draft.isFavorite ? "star.fill" : "star"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(draft.isFavorite ? Color(red: 0.94, green: 0.65, blue: 0.10) : .secondary)
+
                         Button("Cover wählen …") {
                             chooseCoverImage()
                         }

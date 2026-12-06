@@ -134,34 +134,11 @@ extension LibraryViewModel {
 
     @discardableResult
     public func handleDroppedBookPayloads(_ payloads: [String], intoCategoryID targetID: String) -> Bool {
-        let ids = payloads.compactMap { Self.bookID(fromDragPayload: $0) }
+        var seen = Set<UUID>()
+        let ids = payloads.flatMap { Self.bookIDs(fromDragPayload: $0) }
+            .filter { seen.insert($0).inserted }
         guard !ids.isEmpty else { return false }
-        let targetCat = category(for: targetID)
-        var movedCount = 0
-        var lastMovedTitle = ""
-        for id in ids {
-            if var book = books.first(where: { $0.id == id }), book.categoryID != targetID {
-                assignManualCategory(targetID, to: &book)
-                saveBook(book)
-                movedCount += 1
-                lastMovedTitle = book.title
-            }
-        }
-        if movedCount == 1 {
-            showBanner(ScanBanner(
-                kind: .success,
-                title: "Verschoben nach „\(targetCat.name)“",
-                subtitle: "\(lastMovedTitle) · Kategorie angepinnt",
-                bookID: ids.first
-            ))
-        } else if movedCount > 1 {
-            showBanner(ScanBanner(
-                kind: .success,
-                title: "\(movedCount) Bücher nach „\(targetCat.name)“ verschoben",
-                subtitle: "Kategorie wurde aktualisiert & angepinnt.",
-                bookID: nil
-            ))
-        }
+        moveBooks(ids: Set(ids), toCategoryID: targetID)
         return true
     }
 

@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 
 public enum SidebarSection: Hashable {
+    case favorites
     case allBooks
     case series
     case missing
@@ -54,6 +55,7 @@ public final class LibraryViewModel: ObservableObject {
         static let incrementOnDuplicate = "folio.pref.incrementOnDuplicate"
         static let exportIncludeCovers = "folio.pref.exportIncludeCovers"
         static let onlineSearchLanguage = "folio.pref.onlineSearchLanguage"
+        static let preferredBookStore = "folio.pref.preferredBookStore"
         static let bookTypeSortMode = "folio.pref.bookTypeSortMode"
         static let customBookTypeOrder = "folio.pref.customBookTypeOrder"
     }
@@ -63,7 +65,22 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var deletedBuiltInCategories: [BookCategory] = []
     @Published public var seriesMeta: [String: SeriesMeta] = [:]
     @Published public var detectingSeriesKeys: Set<String> = []
-    @Published public var selectedSection: SidebarSection = .allBooks
+    @Published public var resolvingOrderVolumeIDs: Set<String> = []
+    @Published public var resolvedMissingISBNs: [String: String] = [:]
+    @Published public var selectedSection: SidebarSection = .allBooks {
+        didSet {
+            if oldValue != selectedSection {
+                selectedBookIDs.removeAll()
+                selectionAnchorBookID = nil
+                focusedBookID = nil
+            }
+        }
+    }
+    @Published public var selectedBookIDs: Set<UUID> = []
+    @Published public var selectionAnchorBookID: UUID?
+    @Published public var focusedBookID: UUID?
+    @Published public var isConfirmingBulkDelete: Bool = false
+    @Published public var isShowingBulkSeriesAssign: Bool = false
     @Published public var searchText: String = ""
     @Published public var filtersBySection: [SidebarSection: BookFilterCriteria] = [:]
     @Published public var sortOption: BookSortOption {
@@ -114,6 +131,9 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var onlineSearchQuery: String = ""
     @Published public var onlineSearchLanguage: OnlineSearchLanguageFilter {
         didSet { UserDefaults.standard.set(onlineSearchLanguage.rawValue, forKey: PrefKey.onlineSearchLanguage) }
+    }
+    @Published public var preferredBookStore: BookOrderStore {
+        didSet { UserDefaults.standard.set(preferredBookStore.rawValue, forKey: PrefKey.preferredBookStore) }
     }
     @Published public var onlineSearchResults: [OnlineBookSearchResult] = []
     @Published public var isSearchingOnline: Bool = false
@@ -172,6 +192,12 @@ public final class LibraryViewModel: ObservableObject {
             self.onlineSearchLanguage = savedLang
         } else {
             self.onlineSearchLanguage = .german
+        }
+        if let rawStore = defaults.string(forKey: PrefKey.preferredBookStore),
+           let savedStore = BookOrderStore(rawValue: rawStore) {
+            self.preferredBookStore = savedStore
+        } else {
+            self.preferredBookStore = .amazon
         }
 
         do {
@@ -245,6 +271,10 @@ public final class LibraryViewModel: ObservableObject {
 
     public var reviewBooks: [Book] {
         books.filter { $0.lookupStatus == .needsReview || $0.lookupStatus == .pending }
+    }
+
+    public var favoriteBooks: [Book] {
+        books.filter(\.isFavorite)
     }
 
     public var totalPhysicalCopies: Int {
@@ -379,6 +409,8 @@ public final class LibraryViewModel: ObservableObject {
 
     public func sectionBaseBooks(for section: SidebarSection) -> [Book] {
         switch section {
+        case .favorites:
+            return favoriteBooks
         case .allBooks:
             return books
         case .needsReview:

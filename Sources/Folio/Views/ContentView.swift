@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var vm: LibraryViewModel
     @State private var dropTargetedCategoryID: String?
+    @State private var isDropTargetingFavorites: Bool = false
 
     var body: some View {
         NavigationSplitView {
@@ -102,6 +103,33 @@ struct ContentView: View {
     private var sidebar: some View {
         List(selection: $vm.selectedSection) {
             Section("Bibliothek") {
+                sidebarRow(
+                    title: "Favoriten",
+                    icon: "star.fill",
+                    count: vm.favoriteBooks.count,
+                    tint: Color(red: 0.94, green: 0.65, blue: 0.10),
+                    highlightBadge: !vm.favoriteBooks.isEmpty
+                )
+                .padding(.vertical, 1)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(isDropTargetingFavorites ? Color(red: 0.94, green: 0.65, blue: 0.10).opacity(0.22) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(
+                            isDropTargetingFavorites ? Color(red: 0.94, green: 0.65, blue: 0.10).opacity(0.85) : Color.clear,
+                            lineWidth: 1.5
+                        )
+                )
+                .tag(SidebarSection.favorites)
+                .dropDestination(for: String.self) { items, _ in
+                    isDropTargetingFavorites = false
+                    return vm.handleDroppedBookPayloadsIntoFavorites(items)
+                } isTargeted: { targeted in
+                    isDropTargetingFavorites = targeted
+                }
+
                 sidebarRow(
                     title: "Alle Bücher",
                     icon: "books.vertical",
@@ -366,7 +394,7 @@ struct ContentView: View {
     @ViewBuilder
     private var detailContent: some View {
         switch vm.selectedSection {
-        case .allBooks, .needsReview, .category:
+        case .favorites, .allBooks, .needsReview, .category:
             BooksView(vm: vm, section: vm.selectedSection)
         case .series:
             SeriesView(vm: vm)
@@ -384,12 +412,11 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            if case .allBooks = vm.selectedSection {
+            switch vm.selectedSection {
+            case .favorites, .allBooks, .category, .needsReview:
                 displayControls
-            } else if case .category = vm.selectedSection {
-                displayControls
-            } else if case .needsReview = vm.selectedSection {
-                displayControls
+            case .series, .missing, .statistics, .help:
+                EmptyView()
             }
 
             Button {

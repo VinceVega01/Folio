@@ -29,6 +29,24 @@ struct MissingVolumesView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
 
+                Divider()
+                    .frame(height: 16)
+
+                HStack(spacing: 6) {
+                    Text("Shop:")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Picker("Buchshop", selection: $vm.preferredBookStore) {
+                        ForEach(BookOrderStore.allCases) { store in
+                            Text(store.displayName).tag(store)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 175)
+                    .controlSize(.small)
+                    .help("Standard-Buchshop für Einzelband-Bestellungen per ISBN (direkte Links ohne Tracking)")
+                }
+
                 Spacer()
 
                 if !missingGroups.isEmpty {
@@ -77,6 +95,12 @@ struct MissingVolumesView: View {
                             group: group,
                             category: vm.category(for: group.dominantCategoryID),
                             showTrailing: showTrailingVolumes,
+                            preferredStore: vm.preferredBookStore,
+                            resolvingIDs: vm.resolvingOrderVolumeIDs,
+                            resolvedISBNs: vm.resolvedMissingISBNs,
+                            onOrderVolume: { vol, store in
+                                vm.openOrderPage(for: group, volumeNumber: vol, store: store)
+                            },
                             onAddVolume: { vol, isGap in
                                 let entry = MissingVolumeEntry(
                                     seriesKey: group.key,
@@ -104,11 +128,17 @@ private struct MissingSeriesSectionView: View {
     let group: SeriesGroup
     let category: BookCategory
     let showTrailing: Bool
+    let preferredStore: BookOrderStore
+    let resolvingIDs: Set<String>
+    let resolvedISBNs: [String: String]
+    let onOrderVolume: (Int, BookOrderStore) -> Void
     let onAddVolume: (Int, Bool) -> Void
 
     @State private var expandManyTrailing = false
 
     var body: some View {
+        let shownMissing = showTrailing ? group.allMissingVolumes : group.missingInRange
+
         Section {
             // 1. Always list every true gap in red
             ForEach(group.missingInRange, id: \.self) { vol in
@@ -156,7 +186,6 @@ private struct MissingSeriesSectionView: View {
                     .font(.headline)
                 CategoryBadge(category: category, compact: true)
                 Spacer()
-                let shownMissing = showTrailing ? group.allMissingVolumes : group.missingInRange
                 Text("Fehlend: Bd. \(ExportService.formatVolumeRanges(shownMissing))")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(group.missingInRange.isEmpty ? .orange : .red)
@@ -165,14 +194,35 @@ private struct MissingSeriesSectionView: View {
     }
 
     private func missingRow(vol: Int, isGap: Bool) -> some View {
-        HStack(spacing: 12) {
+        let entryKey = "\(group.key)#\(vol)"
+        let isResolving = resolvingIDs.contains(entryKey)
+        let resolvedISBN = resolvedISBNs[entryKey]
+        let fallbackQuery = BookOrderService.fallbackSearchQuery(
+            seriesName: group.name,
+            volumeNumber: vol,
+            author: group.primaryAuthor,
+            bookType: group.dominantType
+        )
+
+        return HStack(spacing: 10) {
             Image(systemName: isGap ? "exclamationmark.triangle.fill" : "plus.circle.fill")
                 .foregroundStyle(isGap ? .red : .orange)
                 .font(.system(size: 14))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(group.name) – Band \(vol)")
-                    .font(.system(size: 13.5, weight: .semibold))
+                HStack(spacing: 8) {
+                    Text("\(group.name) – Band \(vol)")
+                        .font(.system(size: 13.5, weight: .semibold))
+                    if let isbn = resolvedISBN {
+                        Text("ISBN \(ISBNUtils.formatted(isbn))")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundStyle(Color.accentColor)
+                            .clipShape(Capsule())
+                    }
+                }
                 Text(isGap
                      ? "Fehlt mitten in deiner Sammlung (du besitzt bereits höhere Bände)"
                      : "Fehlender Folgeband (Gesamtanzahl: \(group.expectedTotalVolumes ?? vol))")
@@ -182,6 +232,64 @@ private struct MissingSeriesSectionView: View {
 
             Spacer()
 
+            HStack(spacing: 4) {
+                Button {
+                    onOrderVolume(vol, preferredStore)
+                } label: {
+                    if isResolving {
+                        HStack(spacing: 5) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Suche ISBN …")
+                        }
+                    } else {
+                        Label("Bei \(preferredStore.shortName)", systemImage: "cart")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(isResolving)
+                .help(
+                    resolvedISBN.map { "Öffnet ISBN \($0) direkt bei \(preferredStore.displayName)" }
+                    ?? "Ermittelt die Print-ISBN für Band \(vol) und öffnet sie bei \(preferredStore.displayName)"
+                )
+
+                Menu {
+                    ForEach(BookOrderStore.allCases) { store in
+                        Button {
+                            onOrderVolume(vol, store)
+                        } label: {
+                            Label(store.displayName, systemImage: store.symbolName)
+                        }
+                    }
+                    Divider()
+                    if let isbn = resolvedISBN {
+                        Button {
+                            ExportService.copyToClipboard(isbn)
+                        } label: {
+                            Label("ISBN kopieren (\(isbn))", systemImage: "doc.on.doc")
+                        }
+                    } else {
+                        Button {
+                            ExportService.copyToClipboard(fallbackQuery)
+                        } label: {
+                            Label("Suchbegriff kopieren", systemImage: "doc.on.doc")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down.circle")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(isResolving)
+                .help("In anderem Buchshop suchen …")
+            }
+
             Button("Manuell eintragen") {
                 onAddVolume(vol, isGap)
             }
@@ -189,5 +297,33 @@ private struct MissingSeriesSectionView: View {
             .controlSize(.small)
         }
         .padding(.vertical, 3)
+        .contextMenu {
+            ForEach(BookOrderStore.allCases) { store in
+                Button {
+                    onOrderVolume(vol, store)
+                } label: {
+                    Label("Bei \(store.displayName) bestellen", systemImage: store.symbolName)
+                }
+            }
+            Divider()
+            if let isbn = resolvedISBN {
+                Button {
+                    ExportService.copyToClipboard(isbn)
+                } label: {
+                    Label("ISBN kopieren (\(isbn))", systemImage: "doc.on.doc")
+                }
+            } else {
+                Button {
+                    ExportService.copyToClipboard(fallbackQuery)
+                } label: {
+                    Label("Suchbegriff kopieren", systemImage: "doc.on.doc")
+                }
+            }
+            Button {
+                onAddVolume(vol, isGap)
+            } label: {
+                Label("Manuell eintragen …", systemImage: "square.and.pencil")
+            }
+        }
     }
 }

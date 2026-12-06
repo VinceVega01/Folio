@@ -270,6 +270,7 @@ public struct Book: Identifiable, Codable, Hashable {
     public var coverFilename: String
     public var synopsis: String
     public var notes: String
+    public var isFavorite: Bool
     public var lookupStatus: LookupStatus
     public var source: String
     public var addedAt: Date
@@ -302,6 +303,7 @@ public struct Book: Identifiable, Codable, Hashable {
         coverFilename: String = "",
         synopsis: String = "",
         notes: String = "",
+        isFavorite: Bool = false,
         lookupStatus: LookupStatus = .resolved,
         source: String = "",
         addedAt: Date = Date(),
@@ -327,6 +329,7 @@ public struct Book: Identifiable, Codable, Hashable {
         self.coverFilename = coverFilename
         self.synopsis = synopsis
         self.notes = notes
+        self.isFavorite = isFavorite
         self.lookupStatus = lookupStatus
         self.source = source
         self.addedAt = addedAt
@@ -338,7 +341,7 @@ public struct Book: Identifiable, Codable, Hashable {
         case categoryID = "bookType"
         case defaultCategoryID, isCategoryLocked
         case seriesName, volumeNumber, volumeEndNumber, quantity
-        case coverURL, coverFilename, synopsis, notes
+        case coverURL, coverFilename, synopsis, notes, isFavorite
         case lookupStatus, source, addedAt, updatedAt
     }
 
@@ -364,6 +367,7 @@ public struct Book: Identifiable, Codable, Hashable {
         self.coverFilename = try c.decodeIfPresent(String.self, forKey: .coverFilename) ?? ""
         self.synopsis = try c.decodeIfPresent(String.self, forKey: .synopsis) ?? ""
         self.notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        self.isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         self.lookupStatus = try c.decodeIfPresent(LookupStatus.self, forKey: .lookupStatus) ?? .resolved
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
         self.addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
@@ -392,6 +396,7 @@ public struct Book: Identifiable, Codable, Hashable {
         try c.encode(coverFilename, forKey: .coverFilename)
         try c.encode(synopsis, forKey: .synopsis)
         try c.encode(notes, forKey: .notes)
+        try c.encode(isFavorite, forKey: .isFavorite)
         try c.encode(lookupStatus, forKey: .lookupStatus)
         try c.encode(source, forKey: .source)
         try c.encode(addedAt, forKey: .addedAt)

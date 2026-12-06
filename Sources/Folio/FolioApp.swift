@@ -85,6 +85,52 @@ struct FolioApp: App {
                 }
             }
 
+            CommandMenu("Bücher") {
+                Button("Favoriten anzeigen") {
+                    vm.selectedSection = .favorites
+                }
+
+                Button("Alle Bücher anzeigen") {
+                    vm.selectedSection = .allBooks
+                }
+
+                Divider()
+
+                Button("Alle sichtbaren Bücher auswählen") {
+                    let visible = vm.filteredBooks(for: vm.selectedSection)
+                    vm.selectAllBooks(in: visible)
+                }
+                .disabled(
+                    vm.selectedSection == .series
+                        || vm.selectedSection == .missing
+                        || vm.selectedSection == .statistics
+                        || vm.selectedSection == .help
+                        || vm.filteredBooks(for: vm.selectedSection).isEmpty
+                )
+
+                Button("Auswahl aufheben") {
+                    vm.clearSelection()
+                }
+                .disabled(vm.selectedBookIDs.isEmpty)
+
+                Button("Als Favorit markieren") {
+                    vm.setFavorite(true, forBookIDs: vm.selectedBookIDs)
+                }
+                .disabled(vm.selectedBookIDs.isEmpty)
+
+                Button("Aus Favoriten entfernen") {
+                    vm.setFavorite(false, forBookIDs: vm.selectedBookIDs)
+                }
+                .disabled(vm.selectedBookIDs.isEmpty)
+
+                Divider()
+
+                Button("Ausgewählte Bücher löschen …") {
+                    vm.requestDeleteSelectedBooks()
+                }
+                .disabled(vm.selectedBookIDs.isEmpty)
+            }
+
             CommandMenu("Scanner") {
                 Button("Scan-Eingabe fokussieren") {
                     NotificationCenter.default.post(name: .folioFocusScanner, object: nil)

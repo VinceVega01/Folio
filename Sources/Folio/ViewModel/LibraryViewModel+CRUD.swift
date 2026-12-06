@@ -16,9 +16,19 @@ extension LibraryViewModel {
     }
 
     nonisolated public static let bookDragPrefix = "folio-book:"
+    nonisolated public static let booksDragPrefix = "folio-books:"
 
     nonisolated public static func dragPayload(forBookID id: UUID) -> String {
         "\(bookDragPrefix)\(id.uuidString)"
+    }
+
+    nonisolated public static func dragPayload(forBookIDs ids: [UUID]) -> String {
+        if ids.count == 1, let single = ids.first {
+            return dragPayload(forBookID: single)
+        }
+        var seen = Set<UUID>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        return "\(booksDragPrefix)\(unique.map(\.uuidString).joined(separator: ","))"
     }
 
     nonisolated public static func bookID(fromDragPayload payload: String) -> UUID? {
@@ -26,9 +36,30 @@ extension LibraryViewModel {
         return UUID(uuidString: String(payload.dropFirst(bookDragPrefix.count)))
     }
 
+    nonisolated public static func bookIDs(fromDragPayload payload: String) -> [UUID] {
+        if payload.hasPrefix(booksDragPrefix) {
+            let raw = String(payload.dropFirst(booksDragPrefix.count))
+            var seen = Set<UUID>()
+            return raw.split(separator: ",")
+                .compactMap { UUID(uuidString: String($0).trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .filter { seen.insert($0).inserted }
+        }
+        if let single = bookID(fromDragPayload: payload) {
+            return [single]
+        }
+        return []
+    }
+
     public func deleteBook(_ book: Book) {
         database.deleteBook(id: book.id)
         books.removeAll { $0.id == book.id }
+        selectedBookIDs.remove(book.id)
+        if selectionAnchorBookID == book.id {
+            selectionAnchorBookID = nil
+        }
+        if focusedBookID == book.id {
+            focusedBookID = nil
+        }
         if editingBook?.id == book.id {
             editingBook = nil
         }
@@ -223,5 +254,64 @@ extension LibraryViewModel {
         )
         saveBook(book)
         editingBook = book
+    }
+
+    // MARK: - Direct Book Ordering (Single-Volume ISBN-13 Lookup)
+
+    public func openOrderPage(
+        for group: SeriesGroup,
+        volumeNumber: Int,
+        store: BookOrderStore? = nil
+    ) {
+        let targetStore = store ?? preferredBookStore
+        let entryKey = "\(group.key)#\(volumeNumber)"
+        guard !resolvingOrderVolumeIDs.contains(entryKey) else { return }
+
+        if let cachedISBN = resolvedMissingISBNs[entryKey],
+           let url = BookOrderService.orderURL(for: targetStore, isbn: cachedISBN) {
+            BookOrderService.openInBrowser(url)
+            showBanner(ScanBanner(
+                kind: .success,
+                title: "ISBN \(ISBNUtils.formatted(cachedISBN)) bei \(targetStore.shortName) geöffnet",
+                subtitle: "\(group.name) – Band \(volumeNumber)",
+                bookID: nil
+            ))
+            return
+        }
+
+        resolvingOrderVolumeIDs.insert(entryKey)
+        Task {
+            let resolvedISBN = await BookOrderService.resolvePrintISBN(for: group, volumeNumber: volumeNumber)
+            await MainActor.run {
+                self.resolvingOrderVolumeIDs.remove(entryKey)
+                if let isbn = resolvedISBN,
+                   let url = BookOrderService.orderURL(for: targetStore, isbn: isbn) {
+                    self.resolvedMissingISBNs[entryKey] = isbn
+                    BookOrderService.openInBrowser(url)
+                    self.showBanner(ScanBanner(
+                        kind: .success,
+                        title: "ISBN \(ISBNUtils.formatted(isbn)) bei \(targetStore.shortName) geöffnet",
+                        subtitle: "\(group.name) – Band \(volumeNumber)",
+                        bookID: nil
+                    ))
+                } else {
+                    let fallbackQuery = BookOrderService.fallbackSearchQuery(
+                        seriesName: group.name,
+                        volumeNumber: volumeNumber,
+                        author: group.primaryAuthor,
+                        bookType: group.dominantType
+                    )
+                    if let url = BookOrderService.orderURL(for: targetStore, query: fallbackQuery) {
+                        BookOrderService.openInBrowser(url)
+                    }
+                    self.showBanner(ScanBanner(
+                        kind: .needsReview,
+                        title: "Keine exakte ISBN gefunden — Titelsuche geöffnet",
+                        subtitle: "„\(fallbackQuery)“ bei \(targetStore.displayName)",
+                        bookID: nil
+                    ))
+                }
+            }
+        }
     }
 }

@@ -73,7 +73,7 @@ extension LibraryViewModel {
         }
     }
 
-    private func applyLookupResult(_ meta: BookMetadataResult?, toBookID bookID: UUID, isbn: String, playSound: Bool) {
+    func applyLookupResult(_ meta: BookMetadataResult?, toBookID bookID: UUID, isbn: String, playSound: Bool) {
         guard var current = books.first(where: { $0.id == bookID }) else { return }
 
         if let meta = meta {

@@ -971,4 +971,255 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(decodedModern.categories?.first?.name, "Favoriten")
         XCTAssertEqual(decodedModern.deletedBuiltInCategoryIDs, ["comic"])
     }
+
+    func testBookIsFavoriteCodableAndLegacyCompatibility() throws {
+        let jsonData = try ExportService.makeJSONBackup(
+            books: [
+                Book(isbn: "9783000000001", title: "Fav Book", isFavorite: true),
+                Book(isbn: "9783000000002", title: "Normal Book", isFavorite: false)
+            ],
+            seriesMeta: []
+        )
+        let decoded = try ExportService.parseJSONBackup(data: jsonData)
+        XCTAssertEqual(decoded.books.first(where: { $0.isbn == "9783000000001" })?.isFavorite, true)
+        XCTAssertEqual(decoded.books.first(where: { $0.isbn == "9783000000002" })?.isFavorite, false)
+
+        let legacyJSON = """
+        {
+          "appVersion": "1.6.0",
+          "exportedAt": "2026-12-06T12:00:00Z",
+          "books": [
+            {
+              "id": "22222222-2222-2222-2222-222222222222",
+              "isbn": "9783551745811",
+              "title": "Legacy Book",
+              "bookType": "roman"
+            }
+          ],
+          "seriesMeta": []
+        }
+        """
+        let decodedLegacy = try ExportService.parseJSONBackup(data: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.books.count, 1)
+        XCTAssertEqual(decodedLegacy.books[0].isFavorite, false)
+    }
+
+    func testBookDatabaseFavoritesAndBatchTransactions() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("folio-db-batch-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let db = try BookDatabase(baseDirectory: tempDir)
+        let b1 = Book(isbn: "1", title: "Buch 1", bookType: .roman, isFavorite: true)
+        let b2 = Book(isbn: "2", title: "Buch 2", bookType: .manga, isFavorite: false)
+        let b3 = Book(isbn: "3", title: "Buch 3", bookType: .sachbuch, isFavorite: false)
+
+        db.upsertBooks([b1, b2, b3])
+        var fetched = db.fetchAllBooks()
+        XCTAssertEqual(fetched.count, 3)
+        XCTAssertEqual(fetched.first(where: { $0.id == b1.id })?.isFavorite, true)
+        XCTAssertEqual(fetched.first(where: { $0.id == b2.id })?.isFavorite, false)
+
+        var updatedB2 = b2
+        updatedB2.isFavorite = true
+        updatedB2.seriesName = "Testreihe"
+        db.upsertBooks([updatedB2])
+
+        fetched = db.fetchAllBooks()
+        XCTAssertEqual(fetched.first(where: { $0.id == b2.id })?.isFavorite, true)
+        XCTAssertEqual(fetched.first(where: { $0.id == b2.id })?.seriesName, "Testreihe")
+
+        db.deleteBooks(ids: [b1.id, b3.id])
+        fetched = db.fetchAllBooks()
+        XCTAssertEqual(fetched.map(\.id), [b2.id])
+    }
+
+    func testBookFilterCriteriaOnlyFavorites() {
+        let favBook = Book(isbn: "1", title: "Lieblingsbuch", isFavorite: true)
+        let normalBook = Book(isbn: "2", title: "Normales Buch", isFavorite: false)
+
+        var criteria = BookFilterCriteria()
+        XCTAssertEqual(criteria.extraFilterCount, 0)
+        XCTAssertTrue(criteria.matches(favBook))
+        XCTAssertTrue(criteria.matches(normalBook))
+
+        criteria.onlyFavorites = true
+        XCTAssertEqual(criteria.extraFilterCount, 1)
+        XCTAssertTrue(criteria.isActive)
+        XCTAssertTrue(criteria.matches(favBook))
+        XCTAssertFalse(criteria.matches(normalBook))
+    }
+
+    func testMultiBookDragPayloads() {
+        let id1 = UUID()
+        let id2 = UUID()
+        let singlePayload = LibraryViewModel.dragPayload(forBookIDs: [id1])
+        XCTAssertEqual(singlePayload, "folio-book:\(id1.uuidString)")
+        XCTAssertEqual(LibraryViewModel.bookIDs(fromDragPayload: singlePayload), [id1])
+
+        let multiPayload = LibraryViewModel.dragPayload(forBookIDs: [id1, id2, id1])
+        XCTAssertTrue(multiPayload.hasPrefix("folio-books:"))
+        XCTAssertEqual(LibraryViewModel.bookIDs(fromDragPayload: multiPayload), [id1, id2])
+    }
+
+    func testSelectionClickAndArrowNavigationMath() {
+        let ids = (0..<6).map { _ in UUID() }
+
+        // Plain click selects single
+        let r1 = LibraryViewModel.resolveClickSelection(
+            clickedID: ids[1],
+            orderedIDs: ids,
+            currentSelection: [],
+            anchorID: nil,
+            isCommandPressed: false,
+            isShiftPressed: false
+        )
+        XCTAssertEqual(r1.selection, [ids[1]])
+        XCTAssertEqual(r1.anchor, ids[1])
+
+        // Shift+Click selects contiguous range 1...4
+        let r2 = LibraryViewModel.resolveClickSelection(
+            clickedID: ids[4],
+            orderedIDs: ids,
+            currentSelection: r1.selection,
+            anchorID: r1.anchor,
+            isCommandPressed: false,
+            isShiftPressed: true
+        )
+        XCTAssertEqual(r2.selection, Set(ids[1...4]))
+        XCTAssertEqual(r2.anchor, ids[1])
+
+        // Cmd+Click toggles id[2] off and id[5] on
+        let r3 = LibraryViewModel.resolveClickSelection(
+            clickedID: ids[2],
+            orderedIDs: ids,
+            currentSelection: r2.selection,
+            anchorID: r2.anchor,
+            isCommandPressed: true,
+            isShiftPressed: false
+        )
+        XCTAssertFalse(r3.selection.contains(ids[2]))
+        XCTAssertTrue(r3.selection.contains(ids[1]))
+
+        // Arrow navigation in 3-column grid: down from index 1 -> index 4
+        let a1 = LibraryViewModel.resolveArrowSelection(
+            direction: .down,
+            orderedIDs: ids,
+            currentSelection: [ids[1]],
+            anchorID: ids[1],
+            focusedID: ids[1],
+            columnsCount: 3,
+            extend: false
+        )
+        XCTAssertEqual(a1.selection, [ids[4]])
+        XCTAssertEqual(a1.focused, ids[4])
+
+        // Shift+Left from index 4 (anchor 4) -> selects 3...4
+        let a2 = LibraryViewModel.resolveArrowSelection(
+            direction: .left,
+            orderedIDs: ids,
+            currentSelection: a1.selection,
+            anchorID: a1.anchor,
+            focusedID: a1.focused,
+            columnsCount: 3,
+            extend: true
+        )
+        XCTAssertEqual(a2.selection, Set([ids[3], ids[4]]))
+        XCTAssertEqual(a2.anchor, ids[4])
+        XCTAssertEqual(a2.focused, ids[3])
+    }
+
+    func testBookOrderServiceQueriesAndURLs() {
+        let q1 = BookOrderService.fallbackSearchQuery(
+            seriesName: "One Piece",
+            volumeNumber: 3,
+            author: "Eiichiro Oda",
+            bookType: .manga
+        )
+        XCTAssertEqual(q1, "One Piece Band 3 Oda")
+
+        let q2 = BookOrderService.fallbackSearchQuery(
+            seriesName: "Harry Potter",
+            volumeNumber: 1,
+            author: "Rowling, J.K.",
+            bookType: .fantasySciFi
+        )
+        XCTAssertEqual(q2, "Harry Potter Band 1 Rowling")
+
+        let q3 = BookOrderService.fallbackSearchQuery(
+            seriesName: "Chainsaw Man",
+            volumeNumber: 12,
+            author: "",
+            bookType: .manga
+        )
+        XCTAssertEqual(q3, "Chainsaw Man Band 12 Manga")
+
+        for store in BookOrderStore.allCases {
+            let url = BookOrderService.orderURL(for: store, isbn: "978-3-551-74583-5")
+            XCTAssertNotNil(url, "Missing ISBN URL for \(store)")
+            let comps = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+            XCTAssertEqual(comps?.scheme, "https")
+            XCTAssertFalse(comps?.queryItems?.contains(where: { $0.name == "tag" }) ?? true)
+            XCTAssertTrue(url?.absoluteString.contains("9783551745835") ?? false)
+        }
+
+        let amazonURL = BookOrderService.orderURL(for: .amazon, isbn: "9783551745835")
+        let amazonComps = amazonURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        XCTAssertEqual(amazonComps?.host, "www.amazon.de")
+        XCTAssertEqual(amazonComps?.queryItems?.first(where: { $0.name == "i" })?.value, "stripbooks")
+        XCTAssertEqual(amazonComps?.queryItems?.first(where: { $0.name == "k" })?.value, "9783551745835")
+
+        // Verify print MARC21 candidate filtering & scoring rejects e-books, DVDs, Sammelschuber & spin-offs
+        let marcXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="020"><subfield code="a">9783646704235</subfield></datafield>
+                <datafield tag="245"><subfield code="a">One Piece, Band 3</subfield></datafield>
+                <datafield tag="338"><subfield code="a">Online-Ressource</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="020"><subfield code="a">9783551024398</subfield></datafield>
+                <datafield tag="245"><subfield code="a">One Piece Sammelschuber 3</subfield></datafield>
+                <datafield tag="338"><subfield code="a">Band</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="020"><subfield code="a">9783551718457</subfield></datafield>
+                <datafield tag="100"><subfield code="a">Andoh, Ei</subfield></datafield>
+                <datafield tag="245"><subfield code="a">One piece party</subfield><subfield code="n">3</subfield></datafield>
+                <datafield tag="264"><subfield code="b">Carlsen Manga!</subfield></datafield>
+                <datafield tag="338"><subfield code="a">Band</subfield></datafield>
+              </record>
+            </recordData></record>
+            <record><recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                <datafield tag="020"><subfield code="a">9783551745835</subfield></datafield>
+                <datafield tag="041"><subfield code="a">ger</subfield></datafield>
+                <datafield tag="100"><subfield code="a">Oda, Eiichiro</subfield></datafield>
+                <datafield tag="245"><subfield code="a">One piece</subfield><subfield code="n">3.</subfield><subfield code="p">Die Suche geht weiter</subfield></datafield>
+                <datafield tag="264"><subfield code="b">Carlsen Manga!</subfield></datafield>
+                <datafield tag="338"><subfield code="a">Band</subfield></datafield>
+              </record>
+            </recordData></record>
+          </records>
+        </searchRetrieveResponse>
+        """
+        let candidates = BookOrderService.extractPrintCandidates(from: Data(marcXML.utf8))
+        XCTAssertEqual(candidates.count, 3) // Online-Ressource skipped
+        let best = BookOrderService.selectBestISBN(
+            from: candidates,
+            seriesName: "One Piece",
+            volumeNumber: 3,
+            preferredPublisher: "Carlsen Manga!",
+            preferredAuthor: "Eiichiro Oda",
+            preferredLanguage: "Deutsch"
+        )
+        XCTAssertEqual(best, "9783551745835")
+    }
 }
