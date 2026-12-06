@@ -43,7 +43,7 @@ Deine komplette Bücherliste und alle Buchcover bleiben **ausschließlich auf de
 
 Du hast einen Fehler gefunden, eine Idee oder Feedback zu Folio? Nutze gerne das Feedback-Formular:
 
-👉 **https://forms.gle/VXrBhvydxaypX7k47**
+👉 **[Google Forms](https://forms.gle/VXrBhvydxaypX7k47)**
 
 ---
 
