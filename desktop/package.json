@@ -35,6 +35,7 @@
     ],
     "win": {
       "icon": "assets/icon.ico",
+      "artifactName": "Folio-v${version}-Windows-x64-experimental-portable.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -55,9 +56,6 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "artifactName": "Folio-v${version}-Windows-x64-experimental-setup.${ext}"
-    },
-    "zip": {
-      "artifactName": "Folio-v${version}-Windows-x64-experimental-portable.${ext}"
     },
     "linux": {
       "icon": "assets/icon.png",
