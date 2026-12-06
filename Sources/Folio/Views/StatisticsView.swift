@@ -10,10 +10,10 @@ public struct LibraryStatistics {
     }
 
     public struct TypeEntry: Identifiable, Equatable {
-        public let type: BookType
+        public let category: BookCategory
         public let count: Int
         public let fraction: Double
-        public var id: String { type.rawValue }
+        public var id: String { category.id }
     }
 
     public let totalTitles: Int
@@ -43,7 +43,8 @@ public struct LibraryStatistics {
     public static func compute(
         books: [Book],
         seriesGroups: [SeriesGroup],
-        localCoverCount: Int
+        localCoverCount: Int,
+        categories: [BookCategory] = BookCategory.allBuiltIns
     ) -> LibraryStatistics {
         let totalTitles = books.count
         let totalCopies = books.reduce(0) { $0 + max(1, $1.quantity) }
@@ -70,22 +71,27 @@ public struct LibraryStatistics {
         let coverCount = min(totalTitles, localCoverCount)
         let coverPercent = totalTitles > 0 ? Int((Double(coverCount) / Double(totalTitles) * 100.0).rounded()) : 0
 
-        // Book types
-        var typeCounts: [BookType: Int] = [:]
+        // Categories / Book types
+        var categoryLookup: [String: BookCategory] = [:]
+        for builtIn in BookCategory.allBuiltIns { categoryLookup[builtIn.id] = builtIn }
+        for cat in categories { categoryLookup[cat.id] = cat }
+
+        var typeCounts: [String: Int] = [:]
         for book in books {
-            typeCounts[book.bookType, default: 0] += 1
+            typeCounts[book.categoryID, default: 0] += 1
         }
         let typeBreakdown: [TypeEntry] = typeCounts
-            .map { type, count in
-                TypeEntry(
-                    type: type,
+            .map { catID, count in
+                let cat = categoryLookup[catID] ?? BookCategory.builtIn(for: BookType(rawValue: catID) ?? .sonstiges)
+                return TypeEntry(
+                    category: cat,
                     count: count,
                     fraction: totalTitles > 0 ? Double(count) / Double(totalTitles) : 0
                 )
             }
             .sorted { a, b in
                 if a.count != b.count { return a.count > b.count }
-                return a.type.displayName.localizedCaseInsensitiveCompare(b.type.displayName) == .orderedAscending
+                return a.category.name.localizedCaseInsensitiveCompare(b.category.name) == .orderedAscending
             }
 
         // Top authors (split multi-author strings cleanly on "," or "&")
@@ -198,7 +204,8 @@ struct StatisticsView: View {
         LibraryStatistics.compute(
             books: vm.books,
             seriesGroups: vm.seriesGroups,
-            localCoverCount: vm.availableLocalCoverCount
+            localCoverCount: vm.availableLocalCoverCount,
+            categories: vm.categories
         )
     }
 
@@ -377,15 +384,15 @@ struct StatisticsView: View {
             VStack(spacing: 9) {
                 ForEach(stats.typeBreakdown) { entry in
                     Button {
-                        vm.selectedSection = .bookType(entry.type)
+                        vm.selectedSection = .category(entry.category.id)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: entry.type.symbolName)
+                            Image(systemName: entry.category.symbolName)
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(entry.type.accentColor)
+                                .foregroundStyle(entry.category.accentColor)
                                 .frame(width: 18)
 
-                            Text(entry.type.displayName)
+                            Text(entry.category.name)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .frame(width: 165, alignment: .leading)
                                 .lineLimit(1)
@@ -395,7 +402,7 @@ struct StatisticsView: View {
                                     Capsule()
                                         .fill(Color.primary.opacity(0.07))
                                     Capsule()
-                                        .fill(entry.type.accentColor.gradient)
+                                        .fill(entry.category.accentColor.gradient)
                                         .frame(width: max(6, geo.size.width * entry.fraction))
                                 }
                             }
@@ -414,7 +421,7 @@ struct StatisticsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Klicken, um alle „\(entry.type.displayName)“-Bücher anzuzeigen")
+                    .help("Klicken, um alle „\(entry.category.name)“-Bücher anzuzeigen")
                 }
             }
         }

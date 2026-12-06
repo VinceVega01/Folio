@@ -6,11 +6,33 @@ public struct FolioBackupPayload: Codable {
     public var appVersion: String
     public var books: [Book]
     public var seriesMeta: [SeriesMeta]
+    public var categories: [BookCategory]?
+    public var deletedBuiltInCategoryIDs: [String]?
+
+    public init(
+        exportedAt: Date,
+        appVersion: String,
+        books: [Book],
+        seriesMeta: [SeriesMeta],
+        categories: [BookCategory]? = nil,
+        deletedBuiltInCategoryIDs: [String]? = nil
+    ) {
+        self.exportedAt = exportedAt
+        self.appVersion = appVersion
+        self.books = books
+        self.seriesMeta = seriesMeta
+        self.categories = categories
+        self.deletedBuiltInCategoryIDs = deletedBuiltInCategoryIDs
+    }
 }
 
 public enum ExportService {
     /// Exports all books to a German-Excel/Numbers-friendly UTF-8 BOM CSV with `;` separator.
-    public static func makeCSV(books: [Book], coverRelativePaths: [UUID: String]? = nil) -> Data {
+    public static func makeCSV(
+        books: [Book],
+        coverRelativePaths: [UUID: String]? = nil,
+        categoryLookup: [String: BookCategory]? = nil
+    ) -> Data {
         let sortedBooks = SpreadsheetWorkbook.sortBooksForExport(books)
         let includeCoverCol = coverRelativePaths != nil
 
@@ -24,12 +46,13 @@ public enum ExportService {
 
         var lines: [String] = [headerCols.joined(separator: ";")]
         for b in sortedBooks {
+            let categoryName = categoryLookup?[b.categoryID]?.name ?? b.bookType.displayName
             var cols: [String] = [
                 b.isbn,
                 b.title,
                 b.subtitle,
                 b.authors,
-                b.bookType.displayName,
+                categoryName,
                 b.seriesName,
                 b.formattedVolume ?? "",
                 b.publisher,
@@ -59,10 +82,11 @@ public enum ExportService {
         books: [Book],
         to destinationURL: URL,
         includeCovers: Bool,
-        coverFileURLProvider: ((Book) -> URL?)? = nil
+        coverFileURLProvider: ((Book) -> URL?)? = nil,
+        categoryLookup: [String: BookCategory]? = nil
     ) throws -> Int {
         guard includeCovers, let provider = coverFileURLProvider else {
-            let data = makeCSV(books: books)
+            let data = makeCSV(books: books, categoryLookup: categoryLookup)
             try data.write(to: destinationURL, options: .atomic)
             return 0
         }
@@ -101,7 +125,7 @@ public enum ExportService {
             exportedCount += 1
         }
 
-        let data = makeCSV(books: books, coverRelativePaths: coverPaths)
+        let data = makeCSV(books: books, coverRelativePaths: coverPaths, categoryLookup: categoryLookup)
         try data.write(to: destinationURL, options: .atomic)
         return exportedCount
     }
@@ -112,13 +136,15 @@ public enum ExportService {
         books: [Book],
         seriesGroups: [SeriesGroup],
         includeCovers: Bool = false,
-        coverProvider: ((Book) -> SpreadsheetImage?)? = nil
+        coverProvider: ((Book) -> SpreadsheetImage?)? = nil,
+        categoryLookup: [String: BookCategory]? = nil
     ) -> Data {
         let workbook = SpreadsheetWorkbook.makeFolioWorkbook(
             books: books,
             seriesGroups: seriesGroups,
             includeCovers: includeCovers,
-            coverProvider: coverProvider
+            coverProvider: coverProvider,
+            categoryLookup: categoryLookup
         )
         return ODSWriter.makeODS(workbook: workbook)
     }
@@ -128,13 +154,15 @@ public enum ExportService {
         books: [Book],
         seriesGroups: [SeriesGroup],
         includeCovers: Bool = false,
-        coverProvider: ((Book) -> SpreadsheetImage?)? = nil
+        coverProvider: ((Book) -> SpreadsheetImage?)? = nil,
+        categoryLookup: [String: BookCategory]? = nil
     ) -> Data {
         let workbook = SpreadsheetWorkbook.makeFolioWorkbook(
             books: books,
             seriesGroups: seriesGroups,
             includeCovers: includeCovers,
-            coverProvider: coverProvider
+            coverProvider: coverProvider,
+            categoryLookup: categoryLookup
         )
         return XLSXWriter.makeXLSX(workbook: workbook)
     }
@@ -145,23 +173,32 @@ public enum ExportService {
         seriesGroups: [SeriesGroup],
         includeCovers: Bool = false,
         coverProvider: ((Book) -> SpreadsheetImage?)? = nil,
+        categoryLookup: [String: BookCategory]? = nil,
         to url: URL
     ) async throws {
         let workbook = SpreadsheetWorkbook.makeFolioWorkbook(
             books: books,
             seriesGroups: seriesGroups,
             includeCovers: includeCovers,
-            coverProvider: coverProvider
+            coverProvider: coverProvider,
+            categoryLookup: categoryLookup
         )
         try await NumbersExporter.exportNumbers(workbook: workbook, to: url)
     }
 
-    public static func makeJSONBackup(books: [Book], seriesMeta: [SeriesMeta]) throws -> Data {
+    public static func makeJSONBackup(
+        books: [Book],
+        seriesMeta: [SeriesMeta],
+        categories: [BookCategory]? = nil,
+        deletedBuiltInCategoryIDs: [String]? = nil
+    ) throws -> Data {
         let payload = FolioBackupPayload(
             exportedAt: Date(),
             appVersion: AppUpdateService.currentVersion,
             books: books,
-            seriesMeta: seriesMeta
+            seriesMeta: seriesMeta,
+            categories: categories,
+            deletedBuiltInCategoryIDs: deletedBuiltInCategoryIDs
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

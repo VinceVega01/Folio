@@ -10,10 +10,15 @@ struct BookDetailSheet: View {
     @State private var volumeStartText: String
     @State private var volumeEndText: String
     @State private var pageCountText: String
+    @State private var isLoadingSynopsis: Bool = false
+    @State private var synopsisStatusMessage: String?
+    @State private var didManuallyToggleLock: Bool = false
+    private let initialCategoryID: String
 
     init(vm: LibraryViewModel, book: Book, isNew: Bool) {
         self.vm = vm
         self.isNew = isNew
+        self.initialCategoryID = book.categoryID
         _draft = State(initialValue: book)
         _volumeStartText = State(initialValue: book.volumeNumber.map(Book.formatNumber) ?? "")
         _volumeEndText = State(initialValue: book.volumeEndNumber.map(Book.formatNumber) ?? "")
@@ -40,8 +45,9 @@ struct BookDetailSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             // Header
+            let draftCategory = vm.category(for: draft.categoryID)
             HStack(spacing: 14) {
-                CoverImageView(book: draft, database: vm.database, width: 64, height: 92, cornerRadius: 7)
+                CoverImageView(book: draft, database: vm.database, category: draftCategory, width: 64, height: 92, cornerRadius: 7)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(isNew ? "Neues Buch anlegen" : (draft.title.isEmpty ? "Buch bearbeiten" : draft.title))
@@ -49,7 +55,7 @@ struct BookDetailSheet: View {
                         .lineLimit(2)
 
                     HStack(spacing: 8) {
-                        BookTypeBadge(type: draft.bookType)
+                        CategoryBadge(category: draftCategory, isLocked: draft.isCategoryLocked)
                         if !draft.source.isEmpty {
                             Text("Quelle: \(draft.source)")
                                 .font(.caption)
@@ -100,14 +106,60 @@ struct BookDetailSheet: View {
                             TextField("", text: $draft.authors)
                                 .textFieldStyle(.roundedBorder)
                         }
-                        labeledField("Buchtyp") {
-                            Picker("", selection: $draft.bookType) {
-                                ForEach(BookType.allCases) { type in
-                                    Label(type.displayName, systemImage: type.symbolName).tag(type)
+                        labeledField("Kategorie") {
+                            HStack(spacing: 10) {
+                                Picker("", selection: $draft.categoryID) {
+                                    ForEach(vm.orderedCategories) { cat in
+                                        Label(cat.name, systemImage: cat.symbolName).tag(cat.id)
+                                    }
+                                    if !vm.orderedCategories.contains(where: { $0.id == draft.categoryID }) {
+                                        let missingCat = vm.category(for: draft.categoryID)
+                                        Label(missingCat.name, systemImage: missingCat.symbolName).tag(missingCat.id)
+                                    }
                                 }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .onChange(of: draft.categoryID) { _, newValue in
+                                    let stdID = vm.standardCategoryID(for: draft)
+                                    draft.isCategoryLocked = (newValue != stdID)
+                                    didManuallyToggleLock = false
+                                }
+
+                                Toggle(isOn: Binding(
+                                    get: { draft.isCategoryLocked },
+                                    set: { newVal in
+                                        didManuallyToggleLock = true
+                                        draft.isCategoryLocked = newVal
+                                    }
+                                )) {
+                                    Image(systemName: draft.isCategoryLocked ? "pin.fill" : "pin")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(draft.isCategoryLocked ? Color.accentColor : .secondary)
+                                }
+                                .toggleStyle(.checkbox)
+                                .fixedSize()
+                                .help(draft.isCategoryLocked
+                                    ? "Kategorie angepinnt – wird bei automatischen Abrufen nicht geändert"
+                                    : "Kategorie anpinnen, damit sie nicht automatisch geändert wird")
                             }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        let standardID = vm.standardCategoryID(for: draft)
+                        let standardCat = vm.category(for: standardID)
+                        if draft.isCategoryLocked || draft.categoryID != standardID {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    didManuallyToggleLock = true
+                                    draft.categoryID = standardID
+                                    draft.isCategoryLocked = false
+                                } label: {
+                                    Label("Standard wiederherstellen (\(standardCat.effectiveShortName))", systemImage: "arrow.uturn.backward")
+                                        .font(.system(size: 11.5))
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
                         }
                     }
 
@@ -275,7 +327,50 @@ struct BookDetailSheet: View {
                         }
                     }
 
-                    // Section 4: Notiz
+                    // Section 4: Klappentext / Kurzbeschreibung
+                    editorSection(title: "Klappentext / Kurzbeschreibung") {
+                        HStack {
+                            Text("Kurze Inhaltsangabe (wird bei Rechtsklick → „Klappentext anzeigen“ gezeigt)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                fetchSynopsisForDraft()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if isLoadingSynopsis {
+                                        ProgressView().controlSize(.small).scaleEffect(0.72)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                    Text("Online laden")
+                                }
+                                .font(.system(size: 11.5))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isLoadingSynopsis || (draft.title.trimmingCharacters(in: .whitespaces).isEmpty && draft.isbn.trimmingCharacters(in: .whitespaces).isEmpty))
+                        }
+
+                        TextEditor(text: $draft.synopsis)
+                            .font(.system(size: 12.5))
+                            .frame(minHeight: 88, maxHeight: 140)
+                            .padding(4)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                            )
+
+                        if let msg = synopsisStatusMessage {
+                            Text(msg)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    // Section 5: Notiz
                     editorSection(title: "Notiz") {
                         TextField("", text: $draft.notes)
                             .textFieldStyle(.roundedBorder)
@@ -366,6 +461,13 @@ struct BookDetailSheet: View {
         }
 
         updated.pageCount = Int(pageCountText.trimmingCharacters(in: .whitespaces))
+        if updated.defaultCategoryID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updated.defaultCategoryID = LibraryViewModel.inferredDefaultCategoryID(for: updated)
+        }
+        if updated.categoryID != initialCategoryID && !didManuallyToggleLock {
+            updated.isCategoryLocked = (updated.categoryID != vm.standardCategoryID(for: updated))
+        }
+        updated.synopsis = updated.synopsis.trimmingCharacters(in: .whitespacesAndNewlines)
         if updated.lookupStatus == .needsReview || updated.lookupStatus == .pending {
             updated.lookupStatus = .manual
         }
@@ -377,6 +479,28 @@ struct BookDetailSheet: View {
                 author: updated.authors,
                 bookType: updated.bookType
             )
+        }
+    }
+
+    private func fetchSynopsisForDraft() {
+        isLoadingSynopsis = true
+        synopsisStatusMessage = nil
+        let isbn = draft.isbn
+        let title = draft.title
+        let author = draft.authors
+        let language = draft.language
+        let service = vm.synopsisService
+        Task {
+            let fetched = await service.fetchSynopsis(isbn: isbn, title: title, author: author, language: language)
+            await MainActor.run {
+                isLoadingSynopsis = false
+                if let text = fetched, !text.isEmpty {
+                    draft.synopsis = text
+                    synopsisStatusMessage = "Klappentext geladen."
+                } else {
+                    synopsisStatusMessage = "Kein Klappentext online gefunden."
+                }
+            }
         }
     }
 

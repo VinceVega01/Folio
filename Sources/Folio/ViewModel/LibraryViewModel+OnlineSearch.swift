@@ -72,6 +72,7 @@ extension LibraryViewModel {
             return
         }
 
+        let resolvedCatID = resolveActiveCategoryID(forClassifiedType: result.bookType)
         let book = Book(
             isbn: result.isbn,
             title: result.title,
@@ -82,11 +83,15 @@ extension LibraryViewModel {
             language: result.language,
             pageCount: result.pageCount,
             bookType: result.bookType,
+            categoryID: resolvedCatID,
+            defaultCategoryID: result.bookType.rawValue,
+            isCategoryLocked: false,
             seriesName: result.seriesName,
             volumeNumber: result.volumeNumber,
             volumeEndNumber: result.volumeEndNumber,
             quantity: 1,
             coverURL: result.coverURL,
+            synopsis: result.synopsis,
             lookupStatus: .resolved,
             source: result.source
         )
@@ -95,7 +100,7 @@ extension LibraryViewModel {
         showBanner(ScanBanner(
             kind: .success,
             title: "Hinzugefügt: \(book.title)",
-            subtitle: "\(book.bookType.shortName) · Quelle: \(result.source)",
+            subtitle: "\(category(for: book.categoryID).effectiveShortName) · Quelle: \(result.source)",
             bookID: book.id
         ))
 
@@ -173,8 +178,18 @@ extension LibraryViewModel {
                         current.volumeEndNumber = m.volumeEndNumber
                         changed = true
                     }
-                    if current.bookType == .sonstiges && m.bookType != .sonstiges {
-                        current.bookType = m.bookType
+                    if m.bookType != .sonstiges {
+                        if current.defaultCategoryID.isEmpty || current.defaultCategoryID == BookCategory.fallbackID {
+                            current.defaultCategoryID = m.bookType.rawValue
+                            changed = true
+                        }
+                        if !current.isCategoryLocked && current.categoryID == BookCategory.fallbackID {
+                            current.categoryID = self.resolveActiveCategoryID(forClassifiedType: m.bookType)
+                            changed = true
+                        }
+                    }
+                    if current.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !m.synopsis.isEmpty {
+                        current.synopsis = m.synopsis
                         changed = true
                     }
                     if !current.source.contains("DNB") {

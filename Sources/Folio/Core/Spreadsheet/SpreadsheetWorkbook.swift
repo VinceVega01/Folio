@@ -217,7 +217,8 @@ public struct SpreadsheetWorkbook: Equatable {
         books: [Book],
         seriesGroups: [SeriesGroup],
         includeCovers: Bool = false,
-        coverProvider: ((Book) -> SpreadsheetImage?)? = nil
+        coverProvider: ((Book) -> SpreadsheetImage?)? = nil,
+        categoryLookup: [String: BookCategory]? = nil
     ) -> SpreadsheetWorkbook {
         let sortedBooks = sortBooksForExport(books)
 
@@ -267,7 +268,7 @@ public struct SpreadsheetWorkbook: Equatable {
                 cellStringOrEmpty(b.title),
                 cellStringOrEmpty(b.subtitle),
                 cellStringOrEmpty(b.authors),
-                .string(b.bookType.displayName),
+                .string(categoryLookup?[b.categoryID]?.name ?? b.bookType.displayName),
                 cellStringOrEmpty(b.trimmedSeriesName),
                 cellStringOrEmpty(b.formattedVolume ?? ""),
                 cellStringOrEmpty(b.publisher),
@@ -319,7 +320,7 @@ public struct SpreadsheetWorkbook: Equatable {
 
             return [
                 .string(g.name),
-                .string(g.dominantType.displayName),
+                .string(categoryLookup?[g.dominantCategoryID]?.name ?? g.dominantType.displayName),
                 cellStringOrEmpty(g.primaryAuthor),
                 .integer(g.ownedCountInTarget),
                 g.expectedTotalVolumes.map { .integer($0) } ?? .empty,
@@ -350,7 +351,7 @@ public struct SpreadsheetWorkbook: Equatable {
             [
                 .string(entry.seriesName),
                 .integer(entry.volumeNumber),
-                .string(entry.bookType.displayName),
+                .string(categoryLookup?[entry.categoryID]?.name ?? entry.bookType.displayName),
                 cellStringOrEmpty(entry.author),
                 .string(entry.isGapBetweenOwned ? "Lücke dazwischen" : "Offener Folgeband")
             ]

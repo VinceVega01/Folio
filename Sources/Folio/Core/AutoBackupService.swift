@@ -159,6 +159,8 @@ public enum AutoBackupService {
         seriesGroups: [SeriesGroup],
         coversDirectory: URL,
         settings: AutoBackupSettings,
+        categories: [BookCategory]? = nil,
+        deletedBuiltInCategoryIDs: [String]? = nil,
         now: Date = Date()
     ) throws -> AutoBackupResult {
         guard let folderURL = settings.folderURL else {
@@ -189,8 +191,21 @@ public enum AutoBackupService {
 
         var writtenFiles: [String] = []
 
+        var categoryLookup: [String: BookCategory]?
+        if let categories {
+            var map: [String: BookCategory] = [:]
+            for builtIn in BookCategory.allBuiltIns { map[builtIn.id] = builtIn }
+            for cat in categories { map[cat.id] = cat }
+            categoryLookup = map
+        }
+
         // 1. Always write full JSON backup (restorable)
-        let jsonData = try ExportService.makeJSONBackup(books: books, seriesMeta: seriesMeta)
+        let jsonData = try ExportService.makeJSONBackup(
+            books: books,
+            seriesMeta: seriesMeta,
+            categories: categories,
+            deletedBuiltInCategoryIDs: deletedBuiltInCategoryIDs
+        )
         let jsonName = "\(stem).json"
         let jsonURL = folderURL.appendingPathComponent(jsonName)
         try jsonData.write(to: jsonURL, options: .atomic)
@@ -201,12 +216,16 @@ public enum AutoBackupService {
         case .jsonOnly:
             break
         case .jsonAndODS:
-            let odsData = ExportService.makeODS(books: books, seriesGroups: seriesGroups)
+            let odsData = ExportService.makeODS(
+                books: books,
+                seriesGroups: seriesGroups,
+                categoryLookup: categoryLookup
+            )
             let odsName = "\(stem).ods"
             try odsData.write(to: folderURL.appendingPathComponent(odsName), options: .atomic)
             writtenFiles.append(odsName)
         case .jsonAndCSV:
-            let csvData = ExportService.makeCSV(books: books)
+            let csvData = ExportService.makeCSV(books: books, categoryLookup: categoryLookup)
             let csvName = "\(stem).csv"
             try csvData.write(to: folderURL.appendingPathComponent(csvName), options: .atomic)
             writtenFiles.append(csvName)

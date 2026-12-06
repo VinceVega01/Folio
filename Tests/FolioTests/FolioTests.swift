@@ -680,4 +680,295 @@ final class FolioTests: XCTestCase {
         // Outside a bundled .app (like `swift test`), currentVersion falls back to AppVersion.current.
         XCTAssertEqual(AppUpdateService.currentVersion, AppUpdateService.normalizedVersion(AppVersion.current))
     }
+
+    func testSynopsisCleanerStripsHTMLAndDecodesEntities() {
+        let raw = """
+        <html><head><style>body{color:red}</style></head><body>
+        <p>Harry Potter erf&auml;hrt an seinem 11. Geburtstag, dass er ein Zauberer ist.<br/>
+        &bdquo;Du bist ein Zauberer, Harry&ldquo; &ndash; ein gro&szlig;es Abenteuer &amp; Geheimnis beginnt!</p>
+        <p>Mit <i>Hermine</i> &amp; Ron entdeckt er Hogwarts&#39; Magie.</p>
+        </body></html>
+        """
+        let cleaned = SynopsisCleaner.clean(raw)
+        XCTAssertFalse(cleaned.contains("<p>"))
+        XCTAssertFalse(cleaned.contains("color:red"))
+        XCTAssertTrue(cleaned.contains("erfährt"))
+        XCTAssertTrue(cleaned.contains("großes Abenteuer & Geheimnis"))
+        XCTAssertTrue(cleaned.contains("Hogwarts' Magie"))
+        XCTAssertEqual(SynopsisCleaner.clean("<p>Kurz</p>"), "")
+    }
+
+    func testDNBParserExtracts520And856Inhaltstext() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <records>
+            <record>
+              <recordData>
+                <record xmlns="http://www.loc.gov/MARC21/slim" type="Bibliographic">
+                  <datafield tag="020" ind1=" " ind2=" ">
+                    <subfield code="a">9783551557414</subfield>
+                  </datafield>
+                  <datafield tag="245" ind1="1" ind2="0">
+                    <subfield code="a">Harry Potter und der Stein der Weisen</subfield>
+                  </datafield>
+                  <datafield tag="100" ind1="1" ind2=" ">
+                    <subfield code="a">Rowling, J. K.</subfield>
+                  </datafield>
+                  <datafield tag="520" ind1=" " ind2=" ">
+                    <subfield code="a">Ein Junge entdeckt am elften Geburtstag seine magischen F&amp;auml;higkeiten.</subfield>
+                  </datafield>
+                  <datafield tag="856" ind1="4" ind2="2">
+                    <subfield code="3">Inhaltstext</subfield>
+                    <subfield code="u">https://deposit.dnb.de/cgi-bin/dokserv?id=12345&amp;prov=M</subfield>
+                  </datafield>
+                </record>
+              </recordData>
+            </record>
+          </records>
+        </searchRetrieveResponse>
+        """
+        let parsed = DNBParser.parse(xmlData: Data(xml.utf8), isbn: "9783551557414")
+        XCTAssertNotNil(parsed)
+        XCTAssertTrue(parsed?.synopsis.contains("magischen Fähigkeiten") == true)
+        XCTAssertEqual(parsed?.synopsisURL, "https://deposit.dnb.de/cgi-bin/dokserv?id=12345&prov=M")
+    }
+
+    func testLocalSearchSuggestionsFuzzyAndPrefixRanking() {
+        let books = [
+            Book(isbn: "1", title: "Harry Potter und der Stein der Weisen", authors: "J.K. Rowling", bookType: .fantasySciFi, seriesName: "Harry Potter", volumeNumber: 1),
+            Book(isbn: "2", title: "Harry Potter und die Kammer des Schreckens", authors: "J.K. Rowling", bookType: .fantasySciFi, seriesName: "Harry Potter", volumeNumber: 2),
+            Book(isbn: "3", title: "One Piece 1", authors: "Eiichiro Oda", bookType: .manga, seriesName: "One Piece", volumeNumber: 1)
+        ]
+        let lookup = Dictionary(uniqueKeysWithValues: BookCategory.allBuiltIns.map { ($0.id, $0) })
+
+        XCTAssertTrue(LocalSearchSuggestion.suggest(query: "   ", books: books, categoryLookup: lookup).isEmpty)
+
+        let prefixHits = LocalSearchSuggestion.suggest(query: "harry", books: books, categoryLookup: lookup)
+        XCTAssertFalse(prefixHits.isEmpty)
+        XCTAssertTrue(prefixHits.contains(where: { $0.title == "Harry Potter" }))
+        XCTAssertTrue(prefixHits.contains(where: { $0.title == "Harry Potter und der Stein der Weisen" }))
+
+        let fuzzyHits = LocalSearchSuggestion.suggest(query: "harrypotter", books: books, categoryLookup: lookup)
+        XCTAssertTrue(fuzzyHits.contains(where: { $0.title.contains("Harry Potter") }))
+        XCTAssertFalse(fuzzyHits.contains(where: { $0.title.contains("One Piece") }))
+    }
+
+    func testBookDatabaseCategoriesMigrationAndDeletion() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FolioDBCatTest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var customID = ""
+        let bookID = UUID()
+
+        do {
+            let db = try BookDatabase(baseDirectory: tempDir)
+            let initialCats = db.fetchActiveCategories()
+            XCTAssertEqual(initialCats.count, BookType.allCases.count)
+
+            let custom = BookCategory(
+                id: "custom_artbooks",
+                name: "Artbooks",
+                shortName: "Artbooks",
+                symbolName: "paintpalette.fill",
+                colorKey: .purple,
+                isBuiltIn: false
+            )
+            customID = custom.id
+            db.upsertCategory(custom, sortIndex: 100)
+
+            // Soft-delete built-in 'comic'
+            db.deleteCategory(id: BookType.comic.rawValue)
+            XCTAssertFalse(db.fetchActiveCategories().contains(where: { $0.id == BookType.comic.rawValue }))
+            XCTAssertTrue(db.fetchDeletedBuiltInCategories().contains(where: { $0.id == BookType.comic.rawValue }))
+
+            let book = Book(
+                id: bookID,
+                isbn: "9783000000001",
+                title: "Ghibli Artbook",
+                authors: "Hayao Miyazaki",
+                bookType: .sonstiges,
+                categoryID: customID,
+                defaultCategoryID: BookType.sachbuch.rawValue,
+                isCategoryLocked: true,
+                synopsis: "Ein umfassender Bildband mit Skizzen und Konzeptzeichnungen."
+            )
+            db.upsertBook(book)
+        }
+
+        // Reopen DB to verify migration idempotency (deleted built-in stays deleted!) & full field persistence
+        let db2 = try BookDatabase(baseDirectory: tempDir)
+        let activeAfterReopen = db2.fetchActiveCategories()
+        XCTAssertTrue(activeAfterReopen.contains(where: { $0.id == customID && $0.name == "Artbooks" }))
+        XCTAssertFalse(activeAfterReopen.contains(where: { $0.id == BookType.comic.rawValue }))
+
+        let loadedBook = db2.fetchAllBooks().first(where: { $0.id == bookID })
+        XCTAssertEqual(loadedBook?.categoryID, customID)
+        XCTAssertEqual(loadedBook?.defaultCategoryID, BookType.sachbuch.rawValue)
+        XCTAssertEqual(loadedBook?.isCategoryLocked, true)
+        XCTAssertEqual(loadedBook?.synopsis, "Ein umfassender Bildband mit Skizzen und Konzeptzeichnungen.")
+
+        db2.restoreAllDeletedBuiltInCategories()
+        XCTAssertTrue(db2.fetchActiveCategories().contains(where: { $0.id == BookType.comic.rawValue }))
+        XCTAssertTrue(db2.fetchDeletedBuiltInCategories().isEmpty)
+    }
+
+    func testCategoryLockProtectionAndRestoreStandard() {
+        let activeIDs = Set(BookCategory.allBuiltIns.map(\.id) + ["custom_fav"])
+        var book = Book(
+            isbn: "9783551745811",
+            title: "One Piece 1",
+            publisher: "Carlsen Manga!",
+            bookType: .manga,
+            categoryID: BookType.manga.rawValue,
+            defaultCategoryID: BookType.manga.rawValue,
+            isCategoryLocked: false
+        )
+
+        // Manual move to custom/other category automatically flags protection
+        LibraryViewModel.applyManualCategoryAssignment(
+            to: &book,
+            targetCategoryID: "custom_fav",
+            activeCategoryIDs: activeIDs,
+            fallbackActiveID: BookCategory.fallbackID
+        )
+        XCTAssertEqual(book.categoryID, "custom_fav")
+        XCTAssertEqual(book.defaultCategoryID, BookType.manga.rawValue)
+        XCTAssertTrue(book.isCategoryLocked)
+
+        // Automatic lookup must NOT overwrite locked category, while updating defaultCategoryID
+        LibraryViewModel.applyAutomaticClassification(
+            to: &book,
+            classifiedType: .manga,
+            activeCategoryIDs: activeIDs,
+            fallbackActiveID: BookCategory.fallbackID
+        )
+        XCTAssertEqual(book.categoryID, "custom_fav")
+        XCTAssertTrue(book.isCategoryLocked)
+
+        // Restoring back to standard clears the lock flag
+        LibraryViewModel.applyManualCategoryAssignment(
+            to: &book,
+            targetCategoryID: BookType.manga.rawValue,
+            activeCategoryIDs: activeIDs,
+            fallbackActiveID: BookCategory.fallbackID
+        )
+        XCTAssertEqual(book.categoryID, BookType.manga.rawValue)
+        XCTAssertFalse(book.isCategoryLocked)
+    }
+
+    func testBookFilterCriteriaAuthorSeriesTitleAndExtras() {
+        let b1 = Book(
+            isbn: "1",
+            title: "Harry Potter und der Stein der Weisen",
+            authors: "J.K. Rowling, Klaus Fritz",
+            publisher: "Carlsen",
+            publishedYear: "1998",
+            language: "Deutsch",
+            bookType: .fantasySciFi,
+            isCategoryLocked: true,
+            seriesName: "Harry Potter",
+            volumeNumber: 1,
+            quantity: 2,
+            synopsis: "Ein Junge entdeckt die Zaubererwelt."
+        )
+        let b2 = Book(
+            isbn: "2",
+            title: "Der Schwarm",
+            authors: "Frank Schätzing",
+            publisher: "Kiepenheuer & Witsch",
+            publishedYear: "2004",
+            language: "Deutsch",
+            bookType: .krimiThriller,
+            isCategoryLocked: false,
+            seriesName: "",
+            quantity: 1,
+            synopsis: ""
+        )
+
+        var criteria = BookFilterCriteria()
+        criteria.selectedAuthor = "J.K. Rowling"
+        criteria.seriesFilter = .onlySeries
+        criteria.selectedPublisher = "Carlsen"
+        criteria.selectedLanguage = "Deutsch"
+        criteria.selectedYear = "1998"
+        criteria.onlyLockedCategory = true
+        criteria.onlyMultipleCopies = true
+        criteria.synopsisFilter = .withSynopsis
+        criteria.titleQuery = "harrypotter"
+
+        XCTAssertTrue(criteria.isActive)
+        XCTAssertTrue(criteria.matches(b1))
+        XCTAssertFalse(criteria.matches(b2))
+
+        var standaloneCriteria = BookFilterCriteria()
+        standaloneCriteria.seriesFilter = .onlyStandalone
+        standaloneCriteria.synopsisFilter = .withoutSynopsis
+        XCTAssertFalse(standaloneCriteria.matches(b1))
+        XCTAssertTrue(standaloneCriteria.matches(b2))
+    }
+
+    func testLegacyJSONBackupCompatibilityWithNewBookFields() throws {
+        // Simulate a v1.5.x JSON backup without synopsis, defaultCategoryID, isCategoryLocked, or categories
+        let legacyJSON = """
+        {
+          "appVersion": "1.5.3",
+          "exportedAt": "2026-12-03T12:00:00Z",
+          "books": [
+            {
+              "id": "11111111-1111-1111-1111-111111111111",
+              "isbn": "9783551745811",
+              "title": "One Piece 1",
+              "subtitle": "",
+              "authors": "Eiichiro Oda",
+              "publisher": "Carlsen Manga",
+              "publishedYear": "2001",
+              "language": "Deutsch",
+              "bookType": "manga",
+              "seriesName": "One Piece",
+              "volumeNumber": 1,
+              "quantity": 1,
+              "coverURL": "",
+              "coverFilename": "",
+              "notes": "",
+              "lookupStatus": "resolved",
+              "source": "DNB",
+              "addedAt": "2026-12-03T12:00:00Z",
+              "updatedAt": "2026-12-03T12:00:00Z"
+            }
+          ],
+          "seriesMeta": []
+        }
+        """
+        let decodedLegacy = try ExportService.parseJSONBackup(data: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.books.count, 1)
+        XCTAssertEqual(decodedLegacy.books[0].categoryID, "manga")
+        XCTAssertEqual(decodedLegacy.books[0].synopsis, "")
+        XCTAssertEqual(decodedLegacy.books[0].isCategoryLocked, false)
+        XCTAssertNil(decodedLegacy.categories)
+
+        // Round-trip modern backup with custom category + synopsis + lock flag
+        let customCat = BookCategory(id: "custom_1", name: "Favoriten", shortName: "Favoriten", symbolName: "star.fill", colorKey: .amber)
+        let modernBook = Book(
+            isbn: "9783000000002",
+            title: "Testbuch",
+            categoryID: customCat.id,
+            defaultCategoryID: "roman",
+            isCategoryLocked: true,
+            synopsis: "Spannende Geschichte über Bücher."
+        )
+        let encoded = try ExportService.makeJSONBackup(
+            books: [modernBook],
+            seriesMeta: [],
+            categories: [customCat],
+            deletedBuiltInCategoryIDs: ["comic"]
+        )
+        let decodedModern = try ExportService.parseJSONBackup(data: encoded)
+        XCTAssertEqual(decodedModern.books.first?.categoryID, "custom_1")
+        XCTAssertEqual(decodedModern.books.first?.isCategoryLocked, true)
+        XCTAssertEqual(decodedModern.books.first?.synopsis, "Spannende Geschichte über Bücher.")
+        XCTAssertEqual(decodedModern.categories?.first?.name, "Favoriten")
+        XCTAssertEqual(decodedModern.deletedBuiltInCategoryIDs, ["comic"])
+    }
 }

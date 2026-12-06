@@ -8,7 +8,7 @@ public enum SidebarSection: Hashable {
     case missing
     case statistics
     case needsReview
-    case bookType(BookType)
+    case category(String)
     case help
 }
 
@@ -44,6 +44,7 @@ public final class LibraryViewModel: ObservableObject {
     let lookupService = ISBNLookupService()
     let onlineSearchService = OnlineBookSearchService()
     let seriesTotalService = SeriesTotalLookupService()
+    let synopsisService = SynopsisLookupService()
 
     private enum PrefKey {
         static let sortOption = "folio.pref.sortOption"
@@ -58,10 +59,13 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     @Published public var books: [Book] = []
+    @Published public var categories: [BookCategory] = []
+    @Published public var deletedBuiltInCategories: [BookCategory] = []
     @Published public var seriesMeta: [String: SeriesMeta] = [:]
     @Published public var detectingSeriesKeys: Set<String> = []
     @Published public var selectedSection: SidebarSection = .allBooks
     @Published public var searchText: String = ""
+    @Published public var filtersBySection: [SidebarSection: BookFilterCriteria] = [:]
     @Published public var sortOption: BookSortOption {
         didSet { UserDefaults.standard.set(sortOption.rawValue, forKey: PrefKey.sortOption) }
     }
@@ -71,9 +75,9 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var bookTypeSortMode: BookTypeSortMode {
         didSet { UserDefaults.standard.set(bookTypeSortMode.rawValue, forKey: PrefKey.bookTypeSortMode) }
     }
-    @Published public var customBookTypeOrder: [BookType] {
+    @Published public var customCategoryOrderIDs: [String] {
         didSet {
-            UserDefaults.standard.set(customBookTypeOrder.map(\.rawValue), forKey: PrefKey.customBookTypeOrder)
+            UserDefaults.standard.set(customCategoryOrderIDs, forKey: PrefKey.customBookTypeOrder)
         }
     }
 
@@ -98,6 +102,12 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var lastBanner: ScanBanner?
 
     @Published public var editingBook: Book?
+    @Published public var synopsisBook: Book?
+    @Published public var isFetchingSynopsis: Bool = false
+    @Published public var synopsisFetchError: String?
+    @Published public var isShowingAddCategory: Bool = false
+    @Published public var editingCategory: BookCategory?
+    @Published public var categoryPendingDeletion: BookCategory?
     @Published public var isShowingBatchImport: Bool = false
     @Published public var isShowingAddManual: Bool = false
     @Published public var isShowingOnlineSearch: Bool = false
@@ -150,7 +160,7 @@ public final class LibraryViewModel: ObservableObject {
             self.bookTypeSortMode = .defaultOrder
         }
         let savedOrderRaw = defaults.stringArray(forKey: PrefKey.customBookTypeOrder) ?? []
-        self.customBookTypeOrder = Self.normalizedBookTypeOrder(from: savedOrderRaw)
+        self.customCategoryOrderIDs = savedOrderRaw
         self.isScannerArmed = defaults.object(forKey: PrefKey.isScannerArmed) as? Bool ?? true
         self.soundEnabled = defaults.object(forKey: PrefKey.soundEnabled) as? Bool ?? true
         self.soundSettings = SoundFeedback.loadSettings()
@@ -178,10 +188,52 @@ public final class LibraryViewModel: ObservableObject {
 
     public func reloadFromDisk() {
         self.books = database.fetchAllBooks()
+        self.categories = database.fetchActiveCategories()
+        self.deletedBuiltInCategories = database.fetchDeletedBuiltInCategories()
         self.seriesMeta = database.fetchAllSeriesMeta()
+        self.customCategoryOrderIDs = Self.normalizedCategoryOrder(
+            from: customCategoryOrderIDs,
+            availableIDs: categories.map(\.id)
+        )
     }
 
     // MARK: - Computed Collections
+
+    public var categoryLookup: [String: BookCategory] {
+        var map: [String: BookCategory] = [:]
+        for builtIn in BookCategory.allBuiltIns {
+            map[builtIn.id] = builtIn
+        }
+        for cat in categories {
+            map[cat.id] = cat
+        }
+        return map
+    }
+
+    public func category(for id: String) -> BookCategory {
+        if let active = categories.first(where: { $0.id == id }) {
+            return active
+        }
+        if let type = BookType(rawValue: id) {
+            return BookCategory.builtIn(for: type)
+        }
+        return BookCategory(id: id, name: "Sonstiges", shortName: "Sonstiges", symbolName: "books.vertical", colorKey: .gray, isBuiltIn: false)
+    }
+
+    public var localSearchSuggestions: [LocalSearchSuggestion] {
+        let preferredCatID: String?
+        if case .category(let catID) = selectedSection {
+            preferredCatID = catID
+        } else {
+            preferredCatID = nil
+        }
+        return LocalSearchSuggestion.suggest(
+            query: searchText,
+            books: books,
+            categoryLookup: categoryLookup,
+            preferredCategoryID: preferredCatID
+        )
+    }
 
     public var seriesGroups: [SeriesGroup] {
         SeriesAnalyzer.analyze(books: books, seriesMetaMap: seriesMeta)
@@ -206,37 +258,61 @@ public final class LibraryViewModel: ObservableObject {
     }
 
     public func count(for type: BookType) -> Int {
-        books.filter { $0.bookType == type }.count
+        count(forCategoryID: type.rawValue)
     }
 
-    public var orderedBookTypes: [BookType] {
-        Self.orderedBookTypes(
+    public func count(forCategoryID categoryID: String) -> Int {
+        books.filter { $0.categoryID == categoryID }.count
+    }
+
+    public var orderedCategories: [BookCategory] {
+        let counts = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, count(forCategoryID: $0.id)) })
+        return Self.orderedCategoryList(
             mode: bookTypeSortMode,
-            customOrder: customBookTypeOrder,
-            counts: Dictionary(uniqueKeysWithValues: BookType.allCases.map { ($0, count(for: $0)) })
+            customOrderIDs: customCategoryOrderIDs,
+            categories: categories,
+            counts: counts
         )
     }
 
-    public func moveBookTypes(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var current = orderedBookTypes
-        current.move(fromOffsets: source, toOffset: destination)
-        customBookTypeOrder = current
-        bookTypeSortMode = .manual
+    nonisolated public static func normalizedCategoryOrder(from rawIDs: [String], availableIDs: [String]) -> [String] {
+        let availableSet = Set(availableIDs)
+        var result: [String] = []
+        var seen = Set<String>()
+        for raw in rawIDs where availableSet.contains(raw) && seen.insert(raw).inserted {
+            result.append(raw)
+        }
+        for fallback in availableIDs where seen.insert(fallback).inserted {
+            result.append(fallback)
+        }
+        return result
     }
 
-    public func moveBookType(_ type: BookType, direction: Int) {
-        var current = orderedBookTypes
-        guard let idx = current.firstIndex(of: type) else { return }
-        let target = idx + direction
-        guard target >= 0 && target < current.count else { return }
-        current.swapAt(idx, target)
-        customBookTypeOrder = current
-        bookTypeSortMode = .manual
-    }
-
-    public func resetBookTypeOrder() {
-        customBookTypeOrder = BookType.allCases
-        bookTypeSortMode = .defaultOrder
+    nonisolated public static func orderedCategoryList(
+        mode: BookTypeSortMode,
+        customOrderIDs: [String],
+        categories: [BookCategory],
+        counts: [String: Int]
+    ) -> [BookCategory] {
+        switch mode {
+        case .defaultOrder:
+            return categories
+        case .manual:
+            let byID = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0) })
+            let normalizedIDs = normalizedCategoryOrder(from: customOrderIDs, availableIDs: categories.map(\.id))
+            return normalizedIDs.compactMap { byID[$0] }
+        case .countDesc:
+            return categories.sorted { a, b in
+                let ca = counts[a.id] ?? 0
+                let cb = counts[b.id] ?? 0
+                if ca != cb { return ca > cb }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        case .nameAsc:
+            return categories.sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        }
     }
 
     nonisolated public static func normalizedBookTypeOrder(from rawValues: [String]) -> [BookType] {
@@ -281,31 +357,68 @@ public final class LibraryViewModel: ObservableObject {
         }
     }
 
-    public func filteredBooks(for section: SidebarSection) -> [Book] {
-        var result: [Book]
+    public func filterCriteria(for section: SidebarSection) -> BookFilterCriteria {
+        filtersBySection[section] ?? BookFilterCriteria()
+    }
+
+    public func setFilterCriteria(_ criteria: BookFilterCriteria, for section: SidebarSection) {
+        if criteria.isActive {
+            filtersBySection[section] = criteria
+        } else {
+            filtersBySection.removeValue(forKey: section)
+        }
+    }
+
+    public func resetFilters(for section: SidebarSection) {
+        filtersBySection.removeValue(forKey: section)
+    }
+
+    public func hasActiveFilters(for section: SidebarSection) -> Bool {
+        filtersBySection[section]?.isActive == true
+    }
+
+    public func sectionBaseBooks(for section: SidebarSection) -> [Book] {
         switch section {
         case .allBooks:
-            result = books
+            return books
         case .needsReview:
-            result = reviewBooks
-        case .bookType(let type):
-            result = books.filter { $0.bookType == type }
+            return reviewBooks
+        case .category(let catID):
+            return books.filter { $0.categoryID == catID }
         case .series, .missing, .statistics, .help:
-            result = books
+            return books
         }
+    }
+
+    public func filteredBooks(for section: SidebarSection) -> [Book] {
+        var result = sectionBaseBooks(for: section)
 
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             let lower = query.lowercased()
+            let compactQuery = BookFilterCriteria.compactAlnum(query)
+            let isbnDigits = lower.filter { $0.isNumber || $0 == "x" }
+            let lookup = categoryLookup
             result = result.filter { book in
-                book.title.lowercased().contains(lower)
-                || book.subtitle.lowercased().contains(lower)
-                || book.authors.lowercased().contains(lower)
-                || book.seriesName.lowercased().contains(lower)
-                || book.publisher.lowercased().contains(lower)
-                || book.isbn.contains(lower.filter { $0.isNumber || $0 == "x" })
-                || book.bookType.displayName.lowercased().contains(lower)
+                let catName = (lookup[book.categoryID]?.name ?? book.bookType.displayName).lowercased()
+                let direct = book.title.lowercased().contains(lower)
+                    || book.subtitle.lowercased().contains(lower)
+                    || book.authors.lowercased().contains(lower)
+                    || book.seriesName.lowercased().contains(lower)
+                    || book.publisher.lowercased().contains(lower)
+                    || (!isbnDigits.isEmpty && book.isbn.contains(isbnDigits))
+                    || catName.contains(lower)
+                if direct { return true }
+                guard !compactQuery.isEmpty else { return false }
+                return BookFilterCriteria.compactAlnum(book.title).contains(compactQuery)
+                    || BookFilterCriteria.compactAlnum(book.seriesName).contains(compactQuery)
+                    || BookFilterCriteria.compactAlnum(book.authors).contains(compactQuery)
             }
+        }
+
+        let criteria = filterCriteria(for: section)
+        if criteria.isActive {
+            result = result.filter { criteria.matches($0) }
         }
 
         return sortBooks(result, by: sortOption)
@@ -314,11 +427,13 @@ public final class LibraryViewModel: ObservableObject {
     public var filteredSeriesGroups: [SeriesGroup] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return seriesGroups }
+        let lookup = categoryLookup
         return seriesGroups.filter { group in
-            group.name.lowercased().contains(query)
-            || group.primaryAuthor.lowercased().contains(query)
-            || group.dominantType.displayName.lowercased().contains(query)
-            || group.books.contains(where: { $0.title.lowercased().contains(query) })
+            let catName = (lookup[group.dominantCategoryID]?.name ?? group.dominantType.displayName).lowercased()
+            return group.name.lowercased().contains(query)
+                || group.primaryAuthor.lowercased().contains(query)
+                || catName.contains(query)
+                || group.books.contains(where: { $0.title.lowercased().contains(query) })
         }
     }
 
@@ -352,8 +467,11 @@ public final class LibraryViewModel: ObservableObject {
         case .addedDesc:
             return list.sorted { $0.addedAt > $1.addedAt }
         case .typeAsc:
+            let lookup = categoryLookup
             return list.sorted {
-                let cmp = $0.bookType.displayName.localizedCaseInsensitiveCompare($1.bookType.displayName)
+                let lhsName = lookup[$0.categoryID]?.name ?? $0.bookType.displayName
+                let rhsName = lookup[$1.categoryID]?.name ?? $1.bookType.displayName
+                let cmp = lhsName.localizedCaseInsensitiveCompare(rhsName)
                 if cmp != .orderedSame { return cmp == .orderedAscending }
                 return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }

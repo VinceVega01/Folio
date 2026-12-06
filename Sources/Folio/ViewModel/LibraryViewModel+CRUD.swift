@@ -26,64 +26,71 @@ extension LibraryViewModel {
         return UUID(uuidString: String(payload.dropFirst(bookDragPrefix.count)))
     }
 
-    @discardableResult
-    public func moveBook(id: UUID, toType newType: BookType) -> Bool {
-        guard var book = books.first(where: { $0.id == id }) else { return false }
-        if book.bookType == newType {
-            return true
-        }
-        book.bookType = newType
-        saveBook(book)
-        showBanner(ScanBanner(
-            kind: .success,
-            title: "Verschoben nach „\(newType.displayName)“",
-            subtitle: book.title,
-            bookID: book.id
-        ))
-        return true
-    }
-
-    @discardableResult
-    public func handleDroppedBookPayloads(_ payloads: [String], into targetType: BookType) -> Bool {
-        let ids = payloads.compactMap { Self.bookID(fromDragPayload: $0) }
-        guard !ids.isEmpty else { return false }
-        var movedCount = 0
-        var lastMovedTitle = ""
-        for id in ids {
-            if var book = books.first(where: { $0.id == id }) {
-                if book.bookType != targetType {
-                    book.bookType = targetType
-                    saveBook(book)
-                    movedCount += 1
-                    lastMovedTitle = book.title
-                }
-            }
-        }
-        if movedCount == 1 {
-            showBanner(ScanBanner(
-                kind: .success,
-                title: "Verschoben nach „\(targetType.displayName)“",
-                subtitle: lastMovedTitle,
-                bookID: ids.first
-            ))
-        } else if movedCount > 1 {
-            showBanner(ScanBanner(
-                kind: .success,
-                title: "\(movedCount) Bücher nach „\(targetType.displayName)“ verschoben",
-                subtitle: "Kategorie wurde aktualisiert.",
-                bookID: nil
-            ))
-        }
-        return true
-    }
-
     public func deleteBook(_ book: Book) {
         database.deleteBook(id: book.id)
         books.removeAll { $0.id == book.id }
         if editingBook?.id == book.id {
             editingBook = nil
         }
+        if synopsisBook?.id == book.id {
+            synopsisBook = nil
+        }
         scheduleAutoBackupIfNeeded(reason: .dataChanged)
+    }
+
+    // MARK: - Synopsis / Klappentext
+
+    public func presentSynopsis(for book: Book) {
+        let latest = books.first(where: { $0.id == book.id }) ?? book
+        synopsisFetchError = nil
+        synopsisBook = latest
+        if latest.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fetchSynopsis(for: latest, force: false)
+        }
+    }
+
+    public func fetchSynopsis(for book: Book, force: Bool) {
+        let latest = books.first(where: { $0.id == book.id }) ?? book
+        if !force && !latest.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return
+        }
+        isFetchingSynopsis = true
+        synopsisFetchError = nil
+        let targetID = latest.id
+        let isbn = latest.isbn
+        let title = latest.title
+        let author = latest.authors
+        let language = latest.language
+        let service = synopsisService
+
+        Task {
+            let fetched = await service.fetchSynopsis(
+                isbn: isbn,
+                title: title,
+                author: author,
+                language: language
+            )
+            await MainActor.run {
+                self.isFetchingSynopsis = false
+                if let text = fetched, !text.isEmpty {
+                    self.saveSynopsis(text, for: targetID)
+                } else {
+                    self.synopsisFetchError = "Kein Klappentext online gefunden. Du kannst ihn unten direkt selbst eintragen."
+                }
+            }
+        }
+    }
+
+    public func saveSynopsis(_ text: String, for bookID: UUID) {
+        guard var current = books.first(where: { $0.id == bookID }) else { return }
+        current.synopsis = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        saveBook(current)
+        if synopsisBook?.id == bookID {
+            synopsisBook = current
+        }
+        if editingBook?.id == bookID {
+            editingBook = current
+        }
     }
 
     public func updateSeriesMeta(key: String, displayName: String, expectedTotal: Int?, isCompleted: Bool) {
@@ -207,6 +214,8 @@ extension LibraryViewModel {
             title: "\(entry.seriesName) – Band \(entry.volumeNumber)",
             authors: entry.author,
             bookType: entry.bookType,
+            categoryID: entry.categoryID,
+            defaultCategoryID: entry.categoryID,
             seriesName: entry.seriesName,
             volumeNumber: Double(entry.volumeNumber),
             lookupStatus: .manual,

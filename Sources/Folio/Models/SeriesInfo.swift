@@ -38,6 +38,7 @@ public struct SeriesGroup: Identifiable, Hashable {
     public let key: String
     public let name: String
     public let books: [Book]
+    public let dominantCategoryID: String
     public let dominantType: BookType
     public let primaryAuthor: String
     public let expectedTotalVolumes: Int?
@@ -48,6 +49,39 @@ public struct SeriesGroup: Identifiable, Hashable {
     public let slots: [VolumeSlot]
     public let unnumberedBooks: [Book]
     public let specialVolumes: [Book] // e.g. Band 0 or 13.5
+
+    public init(
+        key: String,
+        name: String,
+        books: [Book],
+        dominantCategoryID: String? = nil,
+        dominantType: BookType = .sonstiges,
+        primaryAuthor: String,
+        expectedTotalVolumes: Int?,
+        isCompletedSeries: Bool,
+        ownedVolumeNumbers: Set<Int>,
+        missingInRange: [Int],
+        missingAfterHighest: [Int],
+        slots: [VolumeSlot],
+        unnumberedBooks: [Book],
+        specialVolumes: [Book]
+    ) {
+        self.key = key
+        self.name = name
+        self.books = books
+        let resolvedID = dominantCategoryID ?? dominantType.rawValue
+        self.dominantCategoryID = resolvedID
+        self.dominantType = BookType(rawValue: resolvedID) ?? dominantType
+        self.primaryAuthor = primaryAuthor
+        self.expectedTotalVolumes = expectedTotalVolumes
+        self.isCompletedSeries = isCompletedSeries
+        self.ownedVolumeNumbers = ownedVolumeNumbers
+        self.missingInRange = missingInRange
+        self.missingAfterHighest = missingAfterHighest
+        self.slots = slots
+        self.unnumberedBooks = unnumberedBooks
+        self.specialVolumes = specialVolumes
+    }
 
     public var id: String { key }
 
@@ -85,10 +119,30 @@ public struct SeriesGroup: Identifiable, Hashable {
 public struct MissingVolumeEntry: Identifiable, Hashable {
     public let seriesKey: String
     public let seriesName: String
+    public let categoryID: String
     public let bookType: BookType
     public let author: String
     public let volumeNumber: Int
     public let isGapBetweenOwned: Bool
 
     public var id: String { "\(seriesKey)#\(volumeNumber)" }
+
+    public init(
+        seriesKey: String,
+        seriesName: String,
+        categoryID: String? = nil,
+        bookType: BookType = .sonstiges,
+        author: String,
+        volumeNumber: Int,
+        isGapBetweenOwned: Bool
+    ) {
+        self.seriesKey = seriesKey
+        self.seriesName = seriesName
+        let resolvedID = categoryID ?? bookType.rawValue
+        self.categoryID = resolvedID
+        self.bookType = BookType(rawValue: resolvedID) ?? bookType
+        self.author = author
+        self.volumeNumber = volumeNumber
+        self.isGapBetweenOwned = isGapBetweenOwned
+    }
 }

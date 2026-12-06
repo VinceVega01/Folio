@@ -71,7 +71,46 @@ public struct OnlineBookSearchResult: Identifiable, Hashable {
     public let volumeNumber: Double?
     public let volumeEndNumber: Double?
     public let coverURL: String
+    public let synopsis: String
     public let source: String
+
+    public init(
+        id: String,
+        isbn: String,
+        title: String,
+        originalTitle: String,
+        subtitle: String,
+        authors: String,
+        publisher: String,
+        publishedYear: String,
+        language: String,
+        pageCount: Int?,
+        bookType: BookType,
+        seriesName: String,
+        volumeNumber: Double?,
+        volumeEndNumber: Double?,
+        coverURL: String,
+        synopsis: String = "",
+        source: String
+    ) {
+        self.id = id
+        self.isbn = isbn
+        self.title = title
+        self.originalTitle = originalTitle
+        self.subtitle = subtitle
+        self.authors = authors
+        self.publisher = publisher
+        self.publishedYear = publishedYear
+        self.language = language
+        self.pageCount = pageCount
+        self.bookType = bookType
+        self.seriesName = seriesName
+        self.volumeNumber = volumeNumber
+        self.volumeEndNumber = volumeEndNumber
+        self.coverURL = coverURL
+        self.synopsis = synopsis
+        self.source = source
+    }
 
     public var formattedVolume: String? {
         guard let start = volumeNumber else { return nil }
@@ -128,6 +167,7 @@ public final class OnlineBookSearchService {
                         volumeNumber: meta.volumeNumber,
                         volumeEndNumber: meta.volumeEndNumber,
                         coverURL: meta.coverURL,
+                        synopsis: meta.synopsis,
                         source: meta.source
                     )
                 ]
@@ -369,6 +409,7 @@ public final class OnlineBookSearchService {
                 volumeNumber: parsed.volumeStart,
                 volumeEndNumber: parsed.volumeEnd,
                 coverURL: coverURL,
+                synopsis: SynopsisCleaner.clean(description),
                 source: "Apple Books"
             ))
         }
@@ -484,6 +525,7 @@ public final class OnlineBookSearchService {
                 volumeNumber: m.volumeNumber,
                 volumeEndNumber: m.volumeEndNumber,
                 coverURL: m.coverURL,
+                synopsis: m.synopsis,
                 source: "DNB"
             ))
         }

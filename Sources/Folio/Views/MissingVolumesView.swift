@@ -75,11 +75,13 @@ struct MissingVolumesView: View {
                     ForEach(missingGroups) { group in
                         MissingSeriesSectionView(
                             group: group,
+                            category: vm.category(for: group.dominantCategoryID),
                             showTrailing: showTrailingVolumes,
                             onAddVolume: { vol, isGap in
                                 let entry = MissingVolumeEntry(
                                     seriesKey: group.key,
                                     seriesName: group.name,
+                                    categoryID: group.dominantCategoryID,
                                     bookType: group.dominantType,
                                     author: group.primaryAuthor,
                                     volumeNumber: vol,
@@ -100,6 +102,7 @@ struct MissingVolumesView: View {
 
 private struct MissingSeriesSectionView: View {
     let group: SeriesGroup
+    let category: BookCategory
     let showTrailing: Bool
     let onAddVolume: (Int, Bool) -> Void
 
@@ -151,7 +154,7 @@ private struct MissingSeriesSectionView: View {
             HStack(spacing: 8) {
                 Text(group.name)
                     .font(.headline)
-                BookTypeBadge(type: group.dominantType, compact: true)
+                CategoryBadge(category: category, compact: true)
                 Spacer()
                 let shownMissing = showTrailing ? group.allMissingVolumes : group.missingInRange
                 Text("Fehlend: Bd. \(ExportService.formatVolumeRanges(shownMissing))")

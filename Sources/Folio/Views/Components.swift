@@ -5,11 +5,16 @@ import AppKit
 struct CoverImageView: View {
     let book: Book
     let database: BookDatabase
+    var category: BookCategory? = nil
     var width: CGFloat = 110
     var height: CGFloat = 160
     var cornerRadius: CGFloat = 8
 
     @State private var localImage: NSImage?
+
+    private var resolvedCategory: BookCategory {
+        category ?? BookCategory.builtIn(for: book.bookType)
+    }
 
     var body: some View {
         ZStack {
@@ -48,8 +53,8 @@ struct CoverImageView: View {
         ZStack(alignment: .bottomLeading) {
             LinearGradient(
                 colors: [
-                    book.bookType.accentColor.opacity(0.85),
-                    book.bookType.accentColor.opacity(0.55)
+                    resolvedCategory.accentColor.opacity(0.85),
+                    resolvedCategory.accentColor.opacity(0.55)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -65,7 +70,7 @@ struct CoverImageView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Image(systemName: book.bookType.symbolName)
+                Image(systemName: resolvedCategory.symbolName)
                     .font(.system(size: max(12, width * 0.16), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                 Spacer()
@@ -87,22 +92,38 @@ struct CoverImageView: View {
     }
 }
 
+struct CategoryBadge: View {
+    let category: BookCategory
+    var compact: Bool = false
+    var isLocked: Bool = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: category.symbolName)
+                .font(.system(size: compact ? 9 : 10, weight: .semibold))
+            Text(compact ? category.effectiveShortName : category.name)
+                .font(.system(size: compact ? 10 : 11, weight: .medium))
+                .lineLimit(1)
+            if isLocked {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: compact ? 8 : 9, weight: .bold))
+            }
+        }
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, compact ? 2 : 3)
+        .background(category.accentColor.opacity(0.14))
+        .foregroundStyle(category.accentColor)
+        .clipShape(Capsule())
+        .help(isLocked ? "Kategorie angepinnt (wird nicht automatisch geändert)" : category.name)
+    }
+}
+
 struct BookTypeBadge: View {
     let type: BookType
     var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: type.symbolName)
-                .font(.system(size: compact ? 9 : 10, weight: .semibold))
-            Text(compact ? type.shortName : type.displayName)
-                .font(.system(size: compact ? 10 : 11, weight: .medium))
-        }
-        .padding(.horizontal, compact ? 6 : 8)
-        .padding(.vertical, compact ? 2 : 3)
-        .background(type.accentColor.opacity(0.14))
-        .foregroundStyle(type.accentColor)
-        .clipShape(Capsule())
+        CategoryBadge(category: BookCategory.builtIn(for: type), compact: compact)
     }
 }
 

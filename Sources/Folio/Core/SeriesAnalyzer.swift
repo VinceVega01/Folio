@@ -43,9 +43,10 @@ public enum SeriesAnalyzer {
                 displayName = freq ?? sortedBooks.first?.trimmedSeriesName ?? key
             }
 
-            // Dominant book type
-            let dominantType = Dictionary(grouping: sortedBooks, by: { $0.bookType })
-                .max(by: { $0.value.count < $1.value.count })?.key ?? .sonstiges
+            // Dominant category / book type
+            let dominantCategoryID = Dictionary(grouping: sortedBooks, by: { $0.categoryID })
+                .max(by: { $0.value.count < $1.value.count })?.key ?? BookCategory.fallbackID
+            let dominantType = BookType(rawValue: dominantCategoryID) ?? .sonstiges
 
             // Primary author
             let primaryAuthor = sortedBooks
@@ -120,6 +121,7 @@ public enum SeriesAnalyzer {
                     key: key,
                     name: displayName,
                     books: sortedBooks,
+                    dominantCategoryID: dominantCategoryID,
                     dominantType: dominantType,
                     primaryAuthor: primaryAuthor,
                     expectedTotalVolumes: expectedTotal,
@@ -147,6 +149,7 @@ public enum SeriesAnalyzer {
                     MissingVolumeEntry(
                         seriesKey: group.key,
                         seriesName: group.name,
+                        categoryID: group.dominantCategoryID,
                         bookType: group.dominantType,
                         author: group.primaryAuthor,
                         volumeNumber: vol,
@@ -159,6 +162,7 @@ public enum SeriesAnalyzer {
                     MissingVolumeEntry(
                         seriesKey: group.key,
                         seriesName: group.name,
+                        categoryID: group.dominantCategoryID,
                         bookType: group.dominantType,
                         author: group.primaryAuthor,
                         volumeNumber: vol,

@@ -63,15 +63,20 @@ struct SeriesView: View {
                         ForEach(groups) { group in
                             SeriesCardView(
                                 group: group,
+                                category: vm.category(for: group.dominantCategoryID),
                                 database: vm.database,
                                 isDetectingTotal: vm.detectingSeriesKeys.contains(group.key),
                                 onSelectBook: { book in
                                     vm.editingBook = book
                                 },
+                                onShowSynopsis: { book in
+                                    vm.presentSynopsis(for: book)
+                                },
                                 onAddMissingVolume: { volNum in
                                     let entry = MissingVolumeEntry(
                                         seriesKey: group.key,
                                         seriesName: group.name,
+                                        categoryID: group.dominantCategoryID,
                                         bookType: group.dominantType,
                                         author: group.primaryAuthor,
                                         volumeNumber: volNum,
@@ -129,9 +134,11 @@ struct SeriesView: View {
 
 private struct SeriesCardView: View {
     let group: SeriesGroup
+    let category: BookCategory
     let database: BookDatabase
     let isDetectingTotal: Bool
     let onSelectBook: (Book) -> Void
+    let onShowSynopsis: (Book) -> Void
     let onAddMissingVolume: (Int) -> Void
     let onAutoDetectTotal: () -> Void
     let onEditSettings: () -> Void
@@ -162,14 +169,14 @@ private struct SeriesCardView: View {
             // Header
             HStack(alignment: .top, spacing: 14) {
                 if let coverBook = group.representativeCoverBook {
-                    CoverImageView(book: coverBook, database: database, width: 58, height: 84, cornerRadius: 6)
+                    CoverImageView(book: coverBook, database: database, category: category, width: 58, height: 84, cornerRadius: 6)
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .center, spacing: 8) {
                         Text(group.name)
                             .font(.system(size: 16, weight: .bold))
-                        BookTypeBadge(type: group.dominantType, compact: true)
+                        CategoryBadge(category: category, compact: true)
                         if group.isCompletedSeries && !group.hasMissingVolumes {
                             Label("Komplett", systemImage: "checkmark.seal.fill")
                                 .font(.system(size: 10.5, weight: .semibold))
@@ -359,6 +366,18 @@ private struct SeriesCardView: View {
                         .padding(.horizontal, 8)
                         .background(Color.primary.opacity(0.03))
                         .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .contextMenu {
+                            Button {
+                                onShowSynopsis(book)
+                            } label: {
+                                Label("Klappentext anzeigen", systemImage: "text.book.closed")
+                            }
+                            Button {
+                                onSelectBook(book)
+                            } label: {
+                                Label("Bearbeiten …", systemImage: "pencil")
+                            }
+                        }
                     }
                 }
                 .padding(.top, 6)

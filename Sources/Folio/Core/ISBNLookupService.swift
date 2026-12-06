@@ -15,6 +15,8 @@ public struct BookMetadataResult {
     public var volumeEndNumber: Double?
     public var coverURL: String
     public var coverData: Data?
+    public var synopsis: String = ""
+    public var synopsisURL: String = ""
     public var source: String
 }
 
@@ -63,6 +65,18 @@ public final class ISBNLookupService {
                     if !found.source.contains("Wikidata") {
                         found.source += " + Wikidata"
                     }
+                }
+            }
+
+            if found.synopsis.isEmpty {
+                if let fetchedSynopsis = await SynopsisLookupService().fetchSynopsis(
+                    isbn: isbn,
+                    title: found.title,
+                    author: found.authors,
+                    language: found.language,
+                    dnbInhaltstextURL: found.synopsisURL
+                ) {
+                    found.synopsis = fetchedSynopsis
                 }
             }
 
@@ -202,6 +216,7 @@ public final class ISBNLookupService {
                 volumeEndNumber: parsed.volumeEnd,
                 coverURL: coverURL,
                 coverData: nil,
+                synopsis: SynopsisCleaner.clean(description),
                 source: "Google Books"
             )
         } catch {
@@ -238,6 +253,9 @@ public final class ISBNLookupService {
             let subjects = (entry["subjects"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
             let coverDict = entry["cover"] as? [String: String]
             let coverURL = coverDict?["large"] ?? coverDict?["medium"] ?? ""
+            let notes = (entry["notes"] as? String) ?? ""
+            let excerptText = (entry["excerpts"] as? [[String: Any]])?.first?["text"] as? String ?? ""
+            let rawSynopsis = notes.count >= excerptText.count ? notes : excerptText
 
             let parsed = VolumeParser.parse(title: rawTitle, subtitle: subtitle)
             let bookType = BookTypeClassifier.classify(
@@ -263,6 +281,7 @@ public final class ISBNLookupService {
                 volumeEndNumber: parsed.volumeEnd,
                 coverURL: coverURL,
                 coverData: nil,
+                synopsis: SynopsisCleaner.clean(rawSynopsis),
                 source: "Open Library"
             )
         } catch {
@@ -441,6 +460,24 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             .filter { $0.tag == "650" || $0.tag == "655" || $0.tag == "689" }
             .flatMap { $0.all("a") }
 
+        // Synopsis from MARC21 520 ($a / $b) and Inhaltstext link in 856 ($3 + $u)
+        let raw520 = fields
+            .filter { $0.tag == "520" }
+            .map { [$0.first("a"), $0.first("b")].compactMap { $0 }.joined(separator: " ") }
+            .joined(separator: "\n\n")
+        let dnbSynopsis = SynopsisCleaner.clean(raw520)
+
+        var inhaltstextURL = ""
+        for f856 in fields where f856.tag == "856" {
+            let label = (f856.first("3") ?? "").lowercased()
+            let urlVal = (f856.first("u") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !urlVal.isEmpty else { continue }
+            if label.contains("inhaltstext") || label.contains("klappentext") || label.contains("beschreibung") {
+                inhaltstextURL = urlVal
+                break
+            }
+        }
+
         let parsed = VolumeParser.parse(
             title: displayTitle,
             subtitle: displaySubtitle,
@@ -473,6 +510,8 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             volumeEndNumber: parsed.volumeEnd,
             coverURL: coverURL,
             coverData: nil,
+            synopsis: dnbSynopsis,
+            synopsisURL: inhaltstextURL,
             source: "DNB"
         )
         return (isbn: resolvedISBN, metadata: result)

@@ -74,6 +74,129 @@ public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
         case .sonstiges: return Color.secondary
         }
     }
+
+    public var colorKey: CategoryColorKey {
+        switch self {
+        case .manga: return .pink
+        case .roman: return .blue
+        case .fantasySciFi: return .purple
+        case .krimiThriller: return .orange
+        case .comic: return .amber
+        case .lightNovel: return .teal
+        case .kinderbuch: return .green
+        case .sachbuch: return .emerald
+        case .biografieGeschichte: return .brown
+        case .sonstiges: return .gray
+        }
+    }
+}
+
+public enum CategoryColorKey: String, CaseIterable, Codable, Identifiable, Hashable {
+    case pink = "pink"
+    case blue = "blue"
+    case purple = "purple"
+    case orange = "orange"
+    case amber = "amber"
+    case teal = "teal"
+    case green = "green"
+    case emerald = "emerald"
+    case brown = "brown"
+    case gray = "gray"
+    case red = "red"
+    case indigo = "indigo"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .pink: return "Pink"
+        case .blue: return "Blau"
+        case .purple: return "Violett"
+        case .orange: return "Orange"
+        case .amber: return "Bernstein"
+        case .teal: return "Türkis"
+        case .green: return "Grün"
+        case .emerald: return "Smaragd"
+        case .brown: return "Braun"
+        case .gray: return "Grau"
+        case .red: return "Rot"
+        case .indigo: return "Indigo"
+        }
+    }
+
+    public var color: Color {
+        switch self {
+        case .pink: return Color(red: 0.90, green: 0.28, blue: 0.45)
+        case .blue: return Color(red: 0.24, green: 0.50, blue: 0.85)
+        case .purple: return Color(red: 0.55, green: 0.34, blue: 0.88)
+        case .orange: return Color(red: 0.85, green: 0.42, blue: 0.16)
+        case .amber: return Color(red: 0.92, green: 0.62, blue: 0.12)
+        case .teal: return Color(red: 0.18, green: 0.66, blue: 0.72)
+        case .green: return Color(red: 0.36, green: 0.74, blue: 0.24)
+        case .emerald: return Color(red: 0.22, green: 0.65, blue: 0.42)
+        case .brown: return Color(red: 0.62, green: 0.46, blue: 0.30)
+        case .gray: return Color.secondary
+        case .red: return Color(red: 0.84, green: 0.24, blue: 0.24)
+        case .indigo: return Color(red: 0.34, green: 0.36, blue: 0.84)
+        }
+    }
+}
+
+public struct BookCategory: Identifiable, Codable, Hashable {
+    public var id: String
+    public var name: String
+    public var shortName: String
+    public var symbolName: String
+    public var colorKey: CategoryColorKey
+    public var isBuiltIn: Bool
+
+    public init(
+        id: String,
+        name: String,
+        shortName: String = "",
+        symbolName: String = "folder",
+        colorKey: CategoryColorKey = .blue,
+        isBuiltIn: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.shortName = shortName
+        self.symbolName = symbolName
+        self.colorKey = colorKey
+        self.isBuiltIn = isBuiltIn
+    }
+
+    public var accentColor: Color { colorKey.color }
+
+    public var effectiveShortName: String {
+        shortName.isEmpty ? name : shortName
+    }
+
+    public static let fallbackID = BookType.sonstiges.rawValue
+
+    public static func builtIn(for type: BookType) -> BookCategory {
+        BookCategory(
+            id: type.rawValue,
+            name: type.displayName,
+            shortName: type.shortName,
+            symbolName: type.symbolName,
+            colorKey: type.colorKey,
+            isBuiltIn: true
+        )
+    }
+
+    public static var allBuiltIns: [BookCategory] {
+        BookType.allCases.map(Self.builtIn(for:))
+    }
+
+    public static let curatedSymbols: [String] = [
+        "folder", "star.fill", "heart.fill", "bookmark.fill",
+        "book.closed", "books.vertical", "sparkles", "flame.fill",
+        "bolt.fill", "moon.stars.fill", "sun.max.fill", "leaf.fill",
+        "globe.europe.africa", "graduationcap.fill", "paintpalette.fill", "music.note",
+        "film", "gamecontroller.fill", "cpu", "wrench.and.screwdriver.fill",
+        "theatermasks.fill", "crown.fill", "pawprint.fill", "gift.fill"
+    ]
 }
 
 public enum LookupStatus: String, Codable, CaseIterable {
@@ -136,18 +259,26 @@ public struct Book: Identifiable, Codable, Hashable {
     public var publishedYear: String
     public var language: String
     public var pageCount: Int?
-    public var bookType: BookType
+    public var categoryID: String
+    public var defaultCategoryID: String
+    public var isCategoryLocked: Bool
     public var seriesName: String
     public var volumeNumber: Double?
     public var volumeEndNumber: Double?
     public var quantity: Int
     public var coverURL: String
     public var coverFilename: String
+    public var synopsis: String
     public var notes: String
     public var lookupStatus: LookupStatus
     public var source: String
     public var addedAt: Date
     public var updatedAt: Date
+
+    public var bookType: BookType {
+        get { BookType(rawValue: categoryID) ?? .sonstiges }
+        set { categoryID = newValue.rawValue }
+    }
 
     public init(
         id: UUID = UUID(),
@@ -160,12 +291,16 @@ public struct Book: Identifiable, Codable, Hashable {
         language: String = "",
         pageCount: Int? = nil,
         bookType: BookType = .sonstiges,
+        categoryID: String? = nil,
+        defaultCategoryID: String = "",
+        isCategoryLocked: Bool = false,
         seriesName: String = "",
         volumeNumber: Double? = nil,
         volumeEndNumber: Double? = nil,
         quantity: Int = 1,
         coverURL: String = "",
         coverFilename: String = "",
+        synopsis: String = "",
         notes: String = "",
         lookupStatus: LookupStatus = .resolved,
         source: String = "",
@@ -181,18 +316,86 @@ public struct Book: Identifiable, Codable, Hashable {
         self.publishedYear = publishedYear
         self.language = language
         self.pageCount = pageCount
-        self.bookType = bookType
+        self.categoryID = categoryID ?? bookType.rawValue
+        self.defaultCategoryID = defaultCategoryID
+        self.isCategoryLocked = isCategoryLocked
         self.seriesName = seriesName
         self.volumeNumber = volumeNumber
         self.volumeEndNumber = volumeEndNumber
         self.quantity = max(1, quantity)
         self.coverURL = coverURL
         self.coverFilename = coverFilename
+        self.synopsis = synopsis
         self.notes = notes
         self.lookupStatus = lookupStatus
         self.source = source
         self.addedAt = addedAt
         self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, isbn, title, subtitle, authors, publisher, publishedYear, language, pageCount
+        case categoryID = "bookType"
+        case defaultCategoryID, isCategoryLocked
+        case seriesName, volumeNumber, volumeEndNumber, quantity
+        case coverURL, coverFilename, synopsis, notes
+        case lookupStatus, source, addedAt, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.isbn = try c.decodeIfPresent(String.self, forKey: .isbn) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        self.authors = try c.decodeIfPresent(String.self, forKey: .authors) ?? ""
+        self.publisher = try c.decodeIfPresent(String.self, forKey: .publisher) ?? ""
+        self.publishedYear = try c.decodeIfPresent(String.self, forKey: .publishedYear) ?? ""
+        self.language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
+        self.pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount)
+        self.categoryID = try c.decodeIfPresent(String.self, forKey: .categoryID) ?? BookCategory.fallbackID
+        self.defaultCategoryID = try c.decodeIfPresent(String.self, forKey: .defaultCategoryID) ?? ""
+        self.isCategoryLocked = try c.decodeIfPresent(Bool.self, forKey: .isCategoryLocked) ?? false
+        self.seriesName = try c.decodeIfPresent(String.self, forKey: .seriesName) ?? ""
+        self.volumeNumber = try c.decodeIfPresent(Double.self, forKey: .volumeNumber)
+        self.volumeEndNumber = try c.decodeIfPresent(Double.self, forKey: .volumeEndNumber)
+        self.quantity = max(1, try c.decodeIfPresent(Int.self, forKey: .quantity) ?? 1)
+        self.coverURL = try c.decodeIfPresent(String.self, forKey: .coverURL) ?? ""
+        self.coverFilename = try c.decodeIfPresent(String.self, forKey: .coverFilename) ?? ""
+        self.synopsis = try c.decodeIfPresent(String.self, forKey: .synopsis) ?? ""
+        self.notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        self.lookupStatus = try c.decodeIfPresent(LookupStatus.self, forKey: .lookupStatus) ?? .resolved
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        self.addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
+        self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(isbn, forKey: .isbn)
+        try c.encode(title, forKey: .title)
+        try c.encode(subtitle, forKey: .subtitle)
+        try c.encode(authors, forKey: .authors)
+        try c.encode(publisher, forKey: .publisher)
+        try c.encode(publishedYear, forKey: .publishedYear)
+        try c.encode(language, forKey: .language)
+        try c.encodeIfPresent(pageCount, forKey: .pageCount)
+        try c.encode(categoryID, forKey: .categoryID)
+        try c.encode(defaultCategoryID, forKey: .defaultCategoryID)
+        try c.encode(isCategoryLocked, forKey: .isCategoryLocked)
+        try c.encode(seriesName, forKey: .seriesName)
+        try c.encodeIfPresent(volumeNumber, forKey: .volumeNumber)
+        try c.encodeIfPresent(volumeEndNumber, forKey: .volumeEndNumber)
+        try c.encode(quantity, forKey: .quantity)
+        try c.encode(coverURL, forKey: .coverURL)
+        try c.encode(coverFilename, forKey: .coverFilename)
+        try c.encode(synopsis, forKey: .synopsis)
+        try c.encode(notes, forKey: .notes)
+        try c.encode(lookupStatus, forKey: .lookupStatus)
+        try c.encode(source, forKey: .source)
+        try c.encode(addedAt, forKey: .addedAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
     }
 
     public var trimmedSeriesName: String {

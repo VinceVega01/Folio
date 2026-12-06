@@ -84,11 +84,19 @@ extension LibraryViewModel {
             current.publishedYear = meta.publishedYear
             current.language = meta.language
             current.pageCount = meta.pageCount
-            current.bookType = meta.bookType
+            Self.applyAutomaticClassification(
+                to: &current,
+                classifiedType: meta.bookType,
+                activeCategoryIDs: Set(categories.map(\.id)),
+                fallbackActiveID: categories.first?.id ?? BookCategory.fallbackID
+            )
             current.seriesName = meta.seriesName
             current.volumeNumber = meta.volumeNumber
             current.volumeEndNumber = meta.volumeEndNumber
             current.coverURL = meta.coverURL
+            if current.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !meta.synopsis.isEmpty {
+                current.synopsis = meta.synopsis
+            }
             if let coverData = meta.coverData,
                let savedName = database.saveCoverData(coverData, forISBN: isbn) {
                 current.coverFilename = savedName
@@ -108,7 +116,8 @@ extension LibraryViewModel {
 
             if playSound {
                 SoundFeedback.playSuccess(enabled: soundEnabled)
-                var parts: [String] = [current.bookType.shortName]
+                let catShort = category(for: current.categoryID).effectiveShortName
+                var parts: [String] = [catShort]
                 if current.isPartOfSeries {
                     let vol = current.formattedVolume.map { " (\($0))" } ?? ""
                     parts.append("Reihe: \(current.trimmedSeriesName)\(vol)")
@@ -196,11 +205,17 @@ extension LibraryViewModel {
                     newBook.publishedYear = meta.publishedYear
                     newBook.language = meta.language
                     newBook.pageCount = meta.pageCount
-                    newBook.bookType = meta.bookType
+                    Self.applyAutomaticClassification(
+                        to: &newBook,
+                        classifiedType: meta.bookType,
+                        activeCategoryIDs: Set(categories.map(\.id)),
+                        fallbackActiveID: categories.first?.id ?? BookCategory.fallbackID
+                    )
                     newBook.seriesName = meta.seriesName
                     newBook.volumeNumber = meta.volumeNumber
                     newBook.volumeEndNumber = meta.volumeEndNumber
                     newBook.coverURL = meta.coverURL
+                    newBook.synopsis = meta.synopsis
                     if let coverData = meta.coverData,
                        let saved = database.saveCoverData(coverData, forISBN: isbn) {
                         newBook.coverFilename = saved

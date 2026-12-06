@@ -124,6 +124,8 @@ extension LibraryViewModel {
         let snapshotBooks = books
         let snapshotMeta = Array(seriesMeta.values)
         let snapshotGroups = seriesGroups
+        let snapshotCategories = categories
+        let snapshotDeletedIDs = deletedBuiltInCategories.map(\.id)
         let coversDir = database.coversDirectory
         let currentSettings = autoBackupSettings
 
@@ -134,7 +136,9 @@ extension LibraryViewModel {
                     seriesMeta: snapshotMeta,
                     seriesGroups: snapshotGroups,
                     coversDirectory: coversDir,
-                    settings: currentSettings
+                    settings: currentSettings,
+                    categories: snapshotCategories,
+                    deletedBuiltInCategoryIDs: snapshotDeletedIDs
                 )
                 await MainActor.run {
                     self.isRunningAutoBackup = false
@@ -205,7 +209,9 @@ extension LibraryViewModel {
                     seriesMeta: Array(self.seriesMeta.values),
                     seriesGroups: self.seriesGroups,
                     coversDirectory: self.database.coversDirectory,
-                    settings: self.autoBackupSettings
+                    settings: self.autoBackupSettings,
+                    categories: self.categories,
+                    deletedBuiltInCategoryIDs: self.deletedBuiltInCategories.map(\.id)
                 ) {
                     var updated = self.autoBackupSettings
                     updated.lastBackupDate = result.timestamp

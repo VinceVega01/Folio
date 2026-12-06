@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var vm: LibraryViewModel
-    @State private var dropTargetedBookType: BookType?
+    @State private var dropTargetedCategoryID: String?
 
     var body: some View {
         NavigationSplitView {
@@ -22,12 +22,62 @@ struct ContentView: View {
                     .padding(.bottom, 10)
             }
         }
-        .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Titel, Reihe, Autor, ISBN …")
+        .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Titel, Reihe, Autor, ISBN …") {
+            ForEach(vm.localSearchSuggestions) { suggestion in
+                HStack(spacing: 8) {
+                    Image(systemName: suggestion.categorySymbol)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(suggestion.categoryColor)
+                        .frame(width: 18)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(suggestion.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                        if !suggestion.subtitle.isEmpty {
+                            Text(suggestion.subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if let badge = suggestion.badgeText {
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.12))
+                            .foregroundStyle(Color.accentColor)
+                            .clipShape(Capsule())
+                    }
+
+                    Text(suggestion.categoryName)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(suggestion.categoryColor)
+                }
+                .searchCompletion(suggestion.completionText)
+            }
+        }
         .toolbar {
             toolbarContent
         }
         .sheet(item: $vm.editingBook) { book in
             BookDetailSheet(vm: vm, book: book, isNew: false)
+        }
+        .sheet(item: $vm.synopsisBook) { book in
+            BookSynopsisSheet(vm: vm, book: book)
+        }
+        .sheet(isPresented: $vm.isShowingAddCategory) {
+            CategoryEditorSheet(vm: vm, editing: nil)
+        }
+        .sheet(item: $vm.editingCategory) { category in
+            CategoryEditorSheet(vm: vm, editing: category)
+        }
+        .sheet(item: $vm.categoryPendingDeletion) { category in
+            DeleteCategorySheet(vm: vm, category: category)
         }
         .sheet(isPresented: $vm.isShowingAddManual) {
             BookDetailSheet(
@@ -98,48 +148,48 @@ struct ContentView: View {
             }
 
             Section {
-                ForEach(vm.orderedBookTypes) { type in
-                    let list = vm.orderedBookTypes
-                    let idx = list.firstIndex(of: type) ?? 0
+                let list = vm.orderedCategories
+                ForEach(list) { cat in
+                    let idx = list.firstIndex(where: { $0.id == cat.id }) ?? 0
                     sidebarRow(
-                        title: type.displayName,
-                        icon: type.symbolName,
-                        count: vm.count(for: type),
-                        tint: type.accentColor
+                        title: cat.name,
+                        icon: cat.symbolName,
+                        count: vm.count(forCategoryID: cat.id),
+                        tint: cat.accentColor
                     )
                     .padding(.vertical, 1)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(dropTargetedBookType == type ? type.accentColor.opacity(0.22) : Color.clear)
+                            .fill(dropTargetedCategoryID == cat.id ? cat.accentColor.opacity(0.22) : Color.clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .strokeBorder(
-                                dropTargetedBookType == type ? type.accentColor.opacity(0.85) : Color.clear,
+                                dropTargetedCategoryID == cat.id ? cat.accentColor.opacity(0.85) : Color.clear,
                                 lineWidth: 1.5
                             )
                     )
-                    .tag(SidebarSection.bookType(type))
+                    .tag(SidebarSection.category(cat.id))
                     .dropDestination(for: String.self) { items, _ in
-                        dropTargetedBookType = nil
-                        return vm.handleDroppedBookPayloads(items, into: type)
+                        dropTargetedCategoryID = nil
+                        return vm.handleDroppedBookPayloads(items, intoCategoryID: cat.id)
                     } isTargeted: { targeted in
                         if targeted {
-                            dropTargetedBookType = type
-                        } else if dropTargetedBookType == type {
-                            dropTargetedBookType = nil
+                            dropTargetedCategoryID = cat.id
+                        } else if dropTargetedCategoryID == cat.id {
+                            dropTargetedCategoryID = nil
                         }
                     }
                     .contextMenu {
                         Button {
-                            vm.moveBookType(type, direction: -1)
+                            vm.moveCategory(cat.id, direction: -1)
                         } label: {
                             Label("Nach oben schieben", systemImage: "arrow.up")
                         }
                         .disabled(idx == 0)
 
                         Button {
-                            vm.moveBookType(type, direction: 1)
+                            vm.moveCategory(cat.id, direction: 1)
                         } label: {
                             Label("Nach unten schieben", systemImage: "arrow.down")
                         }
@@ -147,7 +197,19 @@ struct ContentView: View {
 
                         Divider()
 
-                        Menu("Buchtypen sortieren") {
+                        Button {
+                            vm.editingCategory = cat
+                        } label: {
+                            Label("Kategorie bearbeiten …", systemImage: "pencil")
+                        }
+
+                        Button {
+                            vm.isShowingAddCategory = true
+                        } label: {
+                            Label("Neue Kategorie hinzufügen …", systemImage: "folder.badge.plus")
+                        }
+
+                        Menu("Kategorien sortieren") {
                             ForEach(BookTypeSortMode.allCases) { mode in
                                 Button {
                                     vm.bookTypeSortMode = mode
@@ -163,18 +225,47 @@ struct ContentView: View {
 
                         if vm.bookTypeSortMode == .manual {
                             Button("Reihenfolge zurücksetzen") {
-                                vm.resetBookTypeOrder()
+                                vm.resetCategoryOrder()
                             }
                         }
+
+                        if !vm.deletedBuiltInCategories.isEmpty {
+                            Button {
+                                vm.restoreDeletedBuiltInCategories()
+                            } label: {
+                                Label("Standard-Kategorien wiederherstellen", systemImage: "arrow.uturn.backward")
+                            }
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            vm.categoryPendingDeletion = cat
+                        } label: {
+                            Label("Kategorie löschen …", systemImage: "trash")
+                        }
+                        .disabled(list.count <= 1)
                     }
                 }
                 .onMove { offsets, destination in
-                    vm.moveBookTypes(fromOffsets: offsets, toOffset: destination)
+                    vm.moveCategories(fromOffsets: offsets, toOffset: destination)
                 }
             } header: {
                 HStack(spacing: 4) {
-                    Text("Buchtypen")
+                    Text("Kategorien")
                     Spacer()
+                    Button {
+                        vm.isShowingAddCategory = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Eigene Kategorie hinzufügen")
+
                     Menu {
                         ForEach(BookTypeSortMode.allCases) { mode in
                             Button {
@@ -190,7 +281,15 @@ struct ContentView: View {
                         if vm.bookTypeSortMode == .manual {
                             Divider()
                             Button("Reihenfolge zurücksetzen") {
-                                vm.resetBookTypeOrder()
+                                vm.resetCategoryOrder()
+                            }
+                        }
+                        if !vm.deletedBuiltInCategories.isEmpty {
+                            Divider()
+                            Button {
+                                vm.restoreDeletedBuiltInCategories()
+                            } label: {
+                                Label("Gelöschte Standard-Kategorien wiederherstellen (\(vm.deletedBuiltInCategories.count))", systemImage: "arrow.uturn.backward")
                             }
                         }
                     } label: {
@@ -203,7 +302,7 @@ struct ContentView: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("Buchtypen sortieren (oder direkt mit der Maus verschieben)")
+                    .help("Kategorien sortieren (oder direkt mit der Maus verschieben)")
                 }
             }
 
@@ -267,7 +366,7 @@ struct ContentView: View {
     @ViewBuilder
     private var detailContent: some View {
         switch vm.selectedSection {
-        case .allBooks, .needsReview, .bookType:
+        case .allBooks, .needsReview, .category:
             BooksView(vm: vm, section: vm.selectedSection)
         case .series:
             SeriesView(vm: vm)
@@ -287,7 +386,7 @@ struct ContentView: View {
         ToolbarItemGroup(placement: .automatic) {
             if case .allBooks = vm.selectedSection {
                 displayControls
-            } else if case .bookType = vm.selectedSection {
+            } else if case .category = vm.selectedSection {
                 displayControls
             } else if case .needsReview = vm.selectedSection {
                 displayControls

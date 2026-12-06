@@ -30,11 +30,13 @@ extension LibraryViewModel {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 let db = database
+                let lookup = categoryLookup
                 let coverCount = try ExportService.exportCSV(
                     books: books,
                     to: url,
                     includeCovers: includeCovers,
-                    coverFileURLProvider: includeCovers ? { db.coverFileURL(filename: $0.coverFilename) } : nil
+                    coverFileURLProvider: includeCovers ? { db.coverFileURL(filename: $0.coverFilename) } : nil,
+                    categoryLookup: lookup
                 )
                 let subtitle = includeCovers && coverCount > 0
                     ? "\(url.lastPathComponent) + \(coverCount) Cover im Begleitordner"
@@ -61,6 +63,7 @@ extension LibraryViewModel {
 
         let snapshotBooks = books
         let snapshotGroups = seriesGroups
+        let snapshotLookup = categoryLookup
         let coversDir = database.coversDirectory
 
         if includeCovers {
@@ -87,7 +90,8 @@ extension LibraryViewModel {
                     books: snapshotBooks,
                     seriesGroups: snapshotGroups,
                     includeCovers: includeCovers,
-                    coverProvider: coverProvider
+                    coverProvider: coverProvider,
+                    categoryLookup: snapshotLookup
                 )
                 try data.write(to: url, options: .atomic)
                 await MainActor.run {
@@ -139,6 +143,7 @@ extension LibraryViewModel {
 
         let snapshotBooks = books
         let snapshotGroups = seriesGroups
+        let snapshotLookup = categoryLookup
         let coversDir = database.coversDirectory
         showBanner(ScanBanner(
             kind: .loading,
@@ -163,6 +168,7 @@ extension LibraryViewModel {
                     seriesGroups: snapshotGroups,
                     includeCovers: includeCovers,
                     coverProvider: coverProvider,
+                    categoryLookup: snapshotLookup,
                     to: url
                 )
                 await MainActor.run {
@@ -196,7 +202,12 @@ extension LibraryViewModel {
         panel.allowedContentTypes = [.json]
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                let data = try ExportService.makeJSONBackup(books: books, seriesMeta: Array(seriesMeta.values))
+                let data = try ExportService.makeJSONBackup(
+                    books: books,
+                    seriesMeta: Array(seriesMeta.values),
+                    categories: categories,
+                    deletedBuiltInCategoryIDs: deletedBuiltInCategories.map(\.id)
+                )
                 try data.write(to: url, options: .atomic)
                 showBanner(ScanBanner(kind: .success, title: "Backup gespeichert", subtitle: url.lastPathComponent, bookID: nil))
             } catch {
@@ -214,6 +225,16 @@ extension LibraryViewModel {
             do {
                 let data = try Data(contentsOf: url)
                 let payload = try ExportService.parseJSONBackup(data: data)
+                if let backupCategories = payload.categories {
+                    for (idx, cat) in backupCategories.enumerated() {
+                        database.upsertCategory(cat, sortIndex: idx)
+                    }
+                }
+                if let deletedIDs = payload.deletedBuiltInCategoryIDs {
+                    for delID in deletedIDs {
+                        database.deleteCategory(id: delID)
+                    }
+                }
                 for b in payload.books {
                     database.upsertBook(b)
                 }

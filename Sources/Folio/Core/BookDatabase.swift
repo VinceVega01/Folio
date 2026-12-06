@@ -67,11 +67,25 @@ public final class BookDatabase {
                 lookup_status TEXT NOT NULL DEFAULT 'resolved',
                 source TEXT NOT NULL DEFAULT '',
                 added_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                synopsis TEXT NOT NULL DEFAULT '',
+                default_category_id TEXT NOT NULL DEFAULT '',
+                is_category_locked INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_books_isbn ON books(isbn);
             CREATE INDEX IF NOT EXISTS idx_books_series ON books(series_name);
         """)
+
+        let bookCols = existingColumns(of: "books")
+        if !bookCols.contains("synopsis") {
+            try exec("ALTER TABLE books ADD COLUMN synopsis TEXT NOT NULL DEFAULT '';")
+        }
+        if !bookCols.contains("default_category_id") {
+            try exec("ALTER TABLE books ADD COLUMN default_category_id TEXT NOT NULL DEFAULT '';")
+        }
+        if !bookCols.contains("is_category_locked") {
+            try exec("ALTER TABLE books ADD COLUMN is_category_locked INTEGER NOT NULL DEFAULT 0;")
+        }
 
         try exec("""
             CREATE TABLE IF NOT EXISTS series_meta (
@@ -82,6 +96,56 @@ public final class BookDatabase {
                 notes TEXT NOT NULL DEFAULT ''
             );
         """)
+
+        try exec("""
+            CREATE TABLE IF NOT EXISTS categories (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                short_name TEXT NOT NULL DEFAULT '',
+                symbol_name TEXT NOT NULL DEFAULT 'folder',
+                color_key TEXT NOT NULL DEFAULT 'blue',
+                is_built_in INTEGER NOT NULL DEFAULT 0,
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                sort_index INTEGER NOT NULL DEFAULT 0
+            );
+        """)
+
+        for (index, builtIn) in BookCategory.allBuiltIns.enumerated() {
+            seedBuiltInCategory(builtIn, sortIndex: index)
+        }
+    }
+
+    private func existingColumns(of table: String) -> Set<String> {
+        var cols: Set<String> = []
+        let sql = "PRAGMA table_info(\(table));"
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return cols }
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let name = colText(stmt, 1)
+            if !name.isEmpty {
+                cols.insert(name)
+            }
+        }
+        return cols
+    }
+
+    private func seedBuiltInCategory(_ category: BookCategory, sortIndex: Int) {
+        let sql = """
+            INSERT OR IGNORE INTO categories (
+                id, name, short_name, symbol_name, color_key, is_built_in, is_deleted, sort_index
+            ) VALUES (?, ?, ?, ?, ?, 1, 0, ?);
+        """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        bindText(stmt, 1, category.id)
+        bindText(stmt, 2, category.name)
+        bindText(stmt, 3, category.shortName)
+        bindText(stmt, 4, category.symbolName)
+        bindText(stmt, 5, category.colorKey.rawValue)
+        sqlite3_bind_int(stmt, 6, Int32(sortIndex))
+        sqlite3_step(stmt)
     }
 
     private func exec(_ sql: String) throws {
@@ -106,7 +170,7 @@ public final class BookDatabase {
                 SELECT id, isbn, title, subtitle, authors, publisher, published_year, language,
                        page_count, book_type, series_name, volume_number, volume_end_number,
                        quantity, cover_url, cover_filename, notes, lookup_status, source,
-                       added_at, updated_at
+                       added_at, updated_at, synopsis, default_category_id, is_category_locked
                 FROM books
                 ORDER BY added_at DESC;
             """
@@ -131,8 +195,8 @@ public final class BookDatabase {
                     id, isbn, title, subtitle, authors, publisher, published_year, language,
                     page_count, book_type, series_name, volume_number, volume_end_number,
                     quantity, cover_url, cover_filename, notes, lookup_status, source,
-                    added_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    added_at, updated_at, synopsis, default_category_id, is_category_locked
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     isbn = excluded.isbn,
                     title = excluded.title,
@@ -152,7 +216,10 @@ public final class BookDatabase {
                     notes = excluded.notes,
                     lookup_status = excluded.lookup_status,
                     source = excluded.source,
-                    updated_at = excluded.updated_at;
+                    updated_at = excluded.updated_at,
+                    synopsis = excluded.synopsis,
+                    default_category_id = excluded.default_category_id,
+                    is_category_locked = excluded.is_category_locked;
             """
             var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
@@ -171,7 +238,7 @@ public final class BookDatabase {
             } else {
                 sqlite3_bind_null(stmt, 9)
             }
-            bindText(stmt, 10, book.bookType.rawValue)
+            bindText(stmt, 10, book.categoryID)
             bindText(stmt, 11, book.seriesName)
             if let v = book.volumeNumber {
                 sqlite3_bind_double(stmt, 12, v)
@@ -191,6 +258,9 @@ public final class BookDatabase {
             bindText(stmt, 19, book.source)
             sqlite3_bind_double(stmt, 20, book.addedAt.timeIntervalSince1970)
             sqlite3_bind_double(stmt, 21, book.updatedAt.timeIntervalSince1970)
+            bindText(stmt, 22, book.synopsis)
+            bindText(stmt, 23, book.defaultCategoryID)
+            sqlite3_bind_int(stmt, 24, book.isCategoryLocked ? 1 : 0)
 
             sqlite3_step(stmt)
         }
@@ -271,6 +341,137 @@ public final class BookDatabase {
             bindText(stmt, 1, key)
             sqlite3_step(stmt)
         }
+    }
+
+    // MARK: - Categories CRUD
+
+    public func fetchActiveCategories() -> [BookCategory] {
+        queue.sync {
+            let sql = """
+                SELECT id, name, short_name, symbol_name, color_key, is_built_in
+                FROM categories
+                WHERE is_deleted = 0
+                ORDER BY sort_index ASC, name ASC;
+            """
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+                return BookCategory.allBuiltIns
+            }
+
+            var results: [BookCategory] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                results.append(readCategory(from: stmt))
+            }
+            return results
+        }
+    }
+
+    public func fetchDeletedBuiltInCategories() -> [BookCategory] {
+        queue.sync {
+            let sql = """
+                SELECT id, name, short_name, symbol_name, color_key, is_built_in
+                FROM categories
+                WHERE is_built_in = 1 AND is_deleted = 1
+                ORDER BY sort_index ASC;
+            """
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+
+            var results: [BookCategory] = []
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                results.append(readCategory(from: stmt))
+            }
+            return results
+        }
+    }
+
+    public func upsertCategory(_ category: BookCategory, sortIndex: Int = 999) {
+        queue.sync {
+            let sql = """
+                INSERT INTO categories (
+                    id, name, short_name, symbol_name, color_key, is_built_in, is_deleted, sort_index
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    short_name = excluded.short_name,
+                    symbol_name = excluded.symbol_name,
+                    color_key = excluded.color_key,
+                    is_deleted = 0;
+            """
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            bindText(stmt, 1, category.id)
+            bindText(stmt, 2, category.name)
+            bindText(stmt, 3, category.shortName)
+            bindText(stmt, 4, category.symbolName)
+            bindText(stmt, 5, category.colorKey.rawValue)
+            sqlite3_bind_int(stmt, 6, category.isBuiltIn ? 1 : 0)
+            sqlite3_bind_int(stmt, 7, Int32(sortIndex))
+            sqlite3_step(stmt)
+        }
+    }
+
+    public func deleteCategory(id: String) {
+        queue.sync {
+            var isBuiltIn = false
+            do {
+                let checkSQL = "SELECT is_built_in FROM categories WHERE id = ?;"
+                var checkStmt: OpaquePointer?
+                defer { sqlite3_finalize(checkStmt) }
+                if sqlite3_prepare_v2(db, checkSQL, -1, &checkStmt, nil) == SQLITE_OK {
+                    bindText(checkStmt, 1, id)
+                    if sqlite3_step(checkStmt) == SQLITE_ROW {
+                        isBuiltIn = sqlite3_column_int(checkStmt, 0) != 0
+                    }
+                }
+            }
+
+            let sql = isBuiltIn
+                ? "UPDATE categories SET is_deleted = 1 WHERE id = ?;"
+                : "DELETE FROM categories WHERE id = ?;"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            bindText(stmt, 1, id)
+            sqlite3_step(stmt)
+        }
+    }
+
+    public func restoreAllDeletedBuiltInCategories() {
+        queue.sync {
+            try? exec("UPDATE categories SET is_deleted = 0 WHERE is_built_in = 1;")
+        }
+    }
+
+    public func restoreBuiltInCategory(id: String) {
+        queue.sync {
+            let sql = "UPDATE categories SET is_deleted = 0 WHERE id = ? AND is_built_in = 1;"
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            bindText(stmt, 1, id)
+            sqlite3_step(stmt)
+        }
+    }
+
+    private func readCategory(from stmt: OpaquePointer?) -> BookCategory {
+        let id = colText(stmt, 0)
+        let name = colText(stmt, 1)
+        let shortName = colText(stmt, 2)
+        let symbolName = colText(stmt, 3)
+        let colorKey = CategoryColorKey(rawValue: colText(stmt, 4)) ?? .blue
+        let isBuiltIn = sqlite3_column_int(stmt, 5) != 0
+        return BookCategory(
+            id: id,
+            name: name,
+            shortName: shortName,
+            symbolName: symbolName.isEmpty ? "folder" : symbolName,
+            colorKey: colorKey,
+            isBuiltIn: isBuiltIn
+        )
     }
 
     // MARK: - Cover Cache (space-efficient JPEG downscaling, max ~35 KB per cover)
@@ -354,6 +555,7 @@ public final class BookDatabase {
         let volNum: Double? = sqlite3_column_type(stmt, 11) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, 11)
         let volEnd: Double? = sqlite3_column_type(stmt, 12) == SQLITE_NULL ? nil : sqlite3_column_double(stmt, 12)
 
+        let catID = colText(stmt, 9)
         return Book(
             id: uuid,
             isbn: colText(stmt, 1),
@@ -364,13 +566,17 @@ public final class BookDatabase {
             publishedYear: colText(stmt, 6),
             language: colText(stmt, 7),
             pageCount: pageCount,
-            bookType: BookType(rawValue: colText(stmt, 9)) ?? .sonstiges,
+            bookType: BookType(rawValue: catID) ?? .sonstiges,
+            categoryID: catID.isEmpty ? BookCategory.fallbackID : catID,
+            defaultCategoryID: colText(stmt, 22),
+            isCategoryLocked: sqlite3_column_int(stmt, 23) != 0,
             seriesName: colText(stmt, 10),
             volumeNumber: volNum,
             volumeEndNumber: volEnd,
             quantity: max(1, Int(sqlite3_column_int(stmt, 13))),
             coverURL: colText(stmt, 14),
             coverFilename: colText(stmt, 15),
+            synopsis: colText(stmt, 21),
             notes: colText(stmt, 16),
             lookupStatus: LookupStatus(rawValue: colText(stmt, 17)) ?? .resolved,
             source: colText(stmt, 18),
