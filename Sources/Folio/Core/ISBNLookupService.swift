@@ -1,6 +1,88 @@
 import Foundation
 
-public struct BookMetadataResult {
+public enum ISBNRegion: String, Equatable, Sendable {
+    case dach
+    case francophone
+    case english
+    case japan
+    case netherlands
+    case sweden
+    case norway
+    case poland
+    case international
+
+    public var defaultLanguageCode: String {
+        switch self {
+        case .dach: return "ger"
+        case .francophone: return "fre"
+        case .english: return "eng"
+        case .japan: return "jpn"
+        case .netherlands: return "dut"
+        case .sweden: return "swe"
+        case .norway: return "nor"
+        case .poland: return "pol"
+        case .international: return ""
+        }
+    }
+
+    public static func detect(isbn: String) -> ISBNRegion {
+        let digits = ISBNUtils.normalize(isbn) ?? isbn.filter { $0.isNumber || $0 == "X" || $0 == "x" }.uppercased()
+        guard digits.count >= 5 else { return .international }
+        if digits.hasPrefix("9783") { return .dach }
+        if digits.hasPrefix("9782") || digits.hasPrefix("97910") { return .francophone }
+        if digits.hasPrefix("9780") || digits.hasPrefix("9781") { return .english }
+        if digits.hasPrefix("9784") { return .japan }
+        if digits.hasPrefix("97890") || digits.hasPrefix("97894") { return .netherlands }
+        if digits.hasPrefix("97891") { return .sweden }
+        if digits.hasPrefix("97882") { return .norway }
+        if digits.hasPrefix("97883") { return .poland }
+        return .international
+    }
+
+    public var catalogWaves: [[ISBNLookupSource]] {
+        switch self {
+        case .dach:
+            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .k10plus, .hbz, .oenb], [.googleBooks, .openLibrary, .loc]]
+        case .francophone:
+            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .bnf], [.k10plus, .oenb, .googleBooks, .openLibrary, .loc]]
+        case .english:
+            return [[.loc, .openLibrary], [.dnb, .oevk, .k10plus, .helveticat, .swisscovery], [.googleBooks]]
+        case .japan:
+            return [[.openbd], [.dnb, .oevk, .k10plus, .openLibrary, .loc, .googleBooks]]
+        case .netherlands:
+            return [[.kbNL], [.dnb, .oevk, .k10plus, .openLibrary, .googleBooks, .loc]]
+        case .sweden:
+            return [[.librisSE], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+        case .norway:
+            return [[.bibsysNO], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+        case .poland:
+            return [[.bnPL], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+        case .international:
+            return [[.dnb, .oevk, .helveticat, .swisscovery, .k10plus, .oenb], [.loc, .bnf, .openLibrary, .googleBooks]]
+        }
+    }
+}
+
+public enum ISBNLookupSource: String, Equatable, Sendable {
+    case dnb
+    case oevk
+    case helveticat
+    case swisscovery
+    case k10plus
+    case hbz
+    case oenb
+    case bnf
+    case loc
+    case openbd
+    case kbNL
+    case librisSE
+    case bibsysNO
+    case bnPL
+    case googleBooks
+    case openLibrary
+}
+
+public struct BookMetadataResult: Sendable {
     public var title: String
     public var originalTitle: String = ""
     public var subtitle: String
@@ -20,47 +102,64 @@ public struct BookMetadataResult {
     public var source: String
 }
 
-public final class ISBNLookupService {
+public final class ISBNLookupService: @unchecked Sendable {
     private let session: URLSession
 
     public init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 18
+        config.timeoutIntervalForRequest = 7
+        config.timeoutIntervalForResource = 12
         config.httpAdditionalHeaders = [
             "User-Agent": "Folio-macOS/1.0 (Personal Book Inventory)"
         ]
         self.session = URLSession(configuration: config)
     }
 
-    /// Runs a multi-source cascade optimized for DACH + international books & mangas:
-    /// 1. Deutsche Nationalbibliothek (DNB SRU MARC21-xml)
-    /// 2. Schweizerische Nationalbibliothek Helveticat (SRU MARC21-xml, e.g. KAZÉ/Swiss ISBNs)
-    /// 3. K10plus Verbundkatalog (SRU MARC21-xml)
-    /// 4. Österreichische Nationalbibliothek (ÖNB SRU MARC21-xml)
-    /// 5. Google Books API
-    /// 6. Open Library API
-    /// Plus automatic cover download (DNB MVB -> Google -> Open Library).
+    /// Runs a region-aware tiered parallel-wave lookup across DACH & international national libraries:
+    /// inspects the ISBN-13 registration-group prefix (`978-3`, `978-2`, `978-0/1`, `978-4`, `978-90/94`,
+    /// `978-91`, `978-82`, `978-83`, etc.) and queries matching catalogs (DNB, ÖVK, Helveticat, Swisscovery,
+    /// K10plus, HBZ, ÖNB, BnF, Library of Congress, openBD, KB NL, Libris SE, Bibsys NO, BN PL)
+    /// plus Google Books & Open Library fallbacks and automatic cover download.
     public func lookup(isbn: String) async -> BookMetadataResult? {
-        var result: BookMetadataResult? = await lookupDNB(isbn: isbn)
+        let cleanISBN = ISBNUtils.normalize(isbn) ?? isbn.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanISBN.isEmpty else { return nil }
 
-        // DACH catalog fallbacks (Swiss / German-regional / Austrian) before international APIs
-        if result == nil {
-            result = await lookupHelveticat(isbn: isbn)
-        }
-        if result == nil {
-            result = await lookupK10plus(isbn: isbn)
-        }
-        if result == nil {
-            result = await lookupOENB(isbn: isbn)
-        }
+        let region = ISBNRegion.detect(isbn: cleanISBN)
+        var result: BookMetadataResult?
 
-        // If DACH catalogs didn't find the book, try Google Books then Open Library
-        if result == nil {
-            result = await lookupGoogleBooks(isbn: isbn)
-        }
-        if result == nil {
-            result = await lookupOpenLibrary(isbn: isbn)
+        for wave in region.catalogWaves {
+            if wave.count == 1 {
+                result = await fetchFromSource(wave[0], isbn: cleanISBN)
+            } else {
+                result = await withTaskGroup(of: (Int, BookMetadataResult?).self) { group in
+                    for (idx, source) in wave.enumerated() {
+                        group.addTask {
+                            let res = await self.fetchFromSource(source, isbn: cleanISBN)
+                            return (idx, res)
+                        }
+                    }
+                    var finished: Set<Int> = []
+                    var hits: [Int: BookMetadataResult] = [:]
+                    for await (idx, res) in group {
+                        finished.insert(idx)
+                        if let res {
+                            hits[idx] = res
+                        }
+                        if let minHit = hits.keys.min(),
+                           (0..<minHit).allSatisfy({ finished.contains($0) }) {
+                            group.cancelAll()
+                            return hits[minHit]
+                        }
+                    }
+                    if let minHit = hits.keys.min() {
+                        return hits[minHit]
+                    }
+                    return nil
+                }
+            }
+            if result != nil {
+                break
+            }
         }
 
         // Enrich series & volume via Wikidata when DNB/Google/OpenLibrary didn't provide one
@@ -153,38 +252,167 @@ public final class ISBNLookupService {
         }
     }
 
-    // MARK: - 1. Deutsche Nationalbibliothek & DACH SRU Catalogs (MARC21-xml)
+    private func fetchFromSource(_ source: ISBNLookupSource, isbn: String) async -> BookMetadataResult? {
+        switch source {
+        case .dnb: return await lookupDNB(isbn: isbn)
+        case .oevk: return await lookupOEVK(isbn: isbn)
+        case .helveticat: return await lookupHelveticat(isbn: isbn)
+        case .swisscovery: return await lookupSwisscovery(isbn: isbn)
+        case .k10plus: return await lookupK10plus(isbn: isbn)
+        case .hbz: return await lookupHBZ(isbn: isbn)
+        case .oenb: return await lookupOENB(isbn: isbn)
+        case .bnf: return await lookupBnF(isbn: isbn)
+        case .loc: return await lookupLoC(isbn: isbn)
+        case .openbd: return await lookupOpenBD(isbn: isbn)
+        case .kbNL: return await lookupKBNL(isbn: isbn)
+        case .librisSE: return await lookupLibrisSE(isbn: isbn)
+        case .bibsysNO: return await lookupBibsysNO(isbn: isbn)
+        case .bnPL: return await lookupBNPL(isbn: isbn)
+        case .googleBooks: return await lookupGoogleBooks(isbn: isbn)
+        case .openLibrary: return await lookupOpenLibrary(isbn: isbn)
+        }
+    }
+
+    // MARK: - 1. DACH & International SRU Catalogs (MARC21-xml)
 
     private func lookupDNB(isbn: String) async -> BookMetadataResult? {
         await lookupMARCSRU(
-            urlString: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=3",
+            urlString: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=5",
             isbn: isbn,
             sourceName: "DNB"
         )
     }
 
+    private func lookupOEVK(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://sru.k10plus.de/oevk?version=1.1&operation=searchRetrieve&query=pica.isb%3D\(isbn)&maximumRecords=5&recordSchema=marcxml",
+            isbn: isbn,
+            sourceName: "ÖVK (ÖB)"
+        )
+    }
+
     private func lookupHelveticat(isbn: String) async -> BookMetadataResult? {
         await lookupMARCSRU(
-            urlString: "https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=3",
+            urlString: "https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=5",
             isbn: isbn,
             sourceName: "Helveticat (CH)"
         )
     }
 
+    private func lookupSwisscovery(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://swisscovery.slsp.ch/view/sru/41SLSP_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "Swisscovery (CH)"
+        )
+    }
+
     private func lookupK10plus(isbn: String) async -> BookMetadataResult? {
         await lookupMARCSRU(
-            urlString: "https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D\(isbn)&maximumRecords=3&recordSchema=marcxml",
+            urlString: "https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D\(isbn)&maximumRecords=5&recordSchema=marcxml",
             isbn: isbn,
             sourceName: "K10plus"
         )
     }
 
+    private func lookupHBZ(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://hbz-network.alma.exlibrisgroup.com/view/sru/49HBZ_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "HBZ (NRW)"
+        )
+    }
+
     private func lookupOENB(isbn: String) async -> BookMetadataResult? {
         await lookupMARCSRU(
-            urlString: "https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=3",
+            urlString: "https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=5",
             isbn: isbn,
             sourceName: "ÖNB (AT)"
         )
+    }
+
+    private func lookupLoC(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://lx2.loc.gov/sru/LCDB?version=1.1&operation=searchRetrieve&query=bath.isbn%3D\(isbn)&recordSchema=marcxml&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "Library of Congress (US)"
+        )
+    }
+
+    private func lookupBibsysNO(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://bibsys.alma.exlibrisgroup.com/view/sru/47BIBSYS_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "Bibsys (NO)"
+        )
+    }
+
+    private func lookupBnF(isbn: String) async -> BookMetadataResult? {
+        await lookupDublinCoreSRU(
+            urlString: "https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=bib.isbn%20all%20%22\(isbn)%22&recordSchema=dublincore&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "BnF (FR)"
+        )
+    }
+
+    private func lookupKBNL(isbn: String) async -> BookMetadataResult? {
+        await lookupDublinCoreSRU(
+            urlString: "https://jsru.kb.nl/sru/sru?x-collection=GGC&version=1.2&operation=searchRetrieve&query=dc.identifier%3D\(isbn)&maximumRecords=5",
+            isbn: isbn,
+            sourceName: "KB (NL)"
+        )
+    }
+
+    private func lookupDublinCoreSRU(urlString: String, isbn: String, sourceName: String) async -> BookMetadataResult? {
+        guard let url = URL(string: urlString) else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return DublinCoreSRUParser.parse(xmlData: data, isbn: isbn, sourceName: sourceName)
+        } catch {
+            return nil
+        }
+    }
+
+    private func lookupOpenBD(isbn: String) async -> BookMetadataResult? {
+        guard let url = URL(string: "https://api.openbd.jp/v1/get?isbn=\(isbn)") else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.parseOpenBD(data: data, isbn: isbn)
+        } catch {
+            return nil
+        }
+    }
+
+    private func lookupLibrisSE(isbn: String) async -> BookMetadataResult? {
+        guard let url = URL(string: "https://libris.kb.se/xsearch?query=ISBN:\(isbn)&format=json") else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.parseLibrisSE(data: data, isbn: isbn)
+        } catch {
+            return nil
+        }
+    }
+
+    private func lookupBNPL(isbn: String) async -> BookMetadataResult? {
+        guard let url = URL(string: "https://data.bn.org.pl/api/institutions/bibs.json?isbnIssn=\(isbn)") else { return nil }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return Self.parseBNPoland(data: data, isbn: isbn)
+        } catch {
+            return nil
+        }
     }
 
     private func lookupMARCSRU(urlString: String, isbn: String, sourceName: String) async -> BookMetadataResult? {
@@ -344,9 +572,319 @@ public final class ISBNLookupService {
         case "spa", "es": return "Spanisch"
         case "ita", "it": return "Italienisch"
         case "kor", "ko": return "Koreanisch"
-        case "": return ""
+        case "dut", "nld", "nl", "nederlands": return "Niederländisch"
+        case "swe", "sv", "svenska": return "Schwedisch"
+        case "nor", "nob", "nno", "no", "norsk": return "Norwegisch"
+        case "pol", "pl", "polski": return "Polnisch"
+        case "chi", "zho", "zh": return "Chinesisch"
+        case "por", "pt": return "Portugiesisch"
+        case "rus", "ru": return "Russisch"
+        case "", "und", "zxx", "mul", "|||": return ""
         default: return raw.uppercased()
         }
+    }
+
+    // MARK: - International JSON Parsers (openBD JP, Libris SE, BN PL)
+
+    public static func parseOpenBD(data: Data, isbn: String) -> BookMetadataResult? {
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let entry = arr.first(where: { $0 is [String: Any] }) as? [String: Any],
+              let summary = entry["summary"] as? [String: Any] else {
+            return nil
+        }
+
+        let title = ((summary["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+
+        let rawAuthor = ((summary["author"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let authors: String = {
+            guard !rawAuthor.isEmpty else { return "" }
+            if !rawAuthor.contains(", ") && rawAuthor.contains(",") {
+                return rawAuthor
+                    .components(separatedBy: .whitespaces)
+                    .filter { !$0.isEmpty }
+                    .map { $0.replacingOccurrences(of: ",", with: " ").trimmingCharacters(in: .whitespaces) }
+                    .joined(separator: ", ")
+            }
+            return rawAuthor
+        }()
+
+        let publisher = ((summary["publisher"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pubdate = ((summary["pubdate"] as? String) ?? "").filter(\.isNumber)
+        let year = pubdate.count >= 4 ? String(pubdate.prefix(4)) : ""
+        let rawCover = ((summary["cover"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let coverURL = rawCover.replacingOccurrences(of: "http://", with: "https://")
+        let seriesField = ((summary["series"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let volumeField = ((summary["volume"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var synopsis = ""
+        var pageCount: Int?
+        var cCodeIsManga = false
+
+        if let onix = entry["onix"] as? [String: Any] {
+            if let collateral = onix["CollateralDetail"] as? [String: Any],
+               let textContents = collateral["TextContent"] as? [[String: Any]] {
+                let bestText = textContents
+                    .compactMap { $0["Text"] as? String }
+                    .map { SynopsisCleaner.clean($0) }
+                    .max(by: { $0.count < $1.count }) ?? ""
+                synopsis = bestText
+            }
+            if let desc = onix["DescriptiveDetail"] as? [String: Any] {
+                if let extents = desc["Extent"] as? [[String: Any]] {
+                    for ext in extents {
+                        let extType = (ext["ExtentType"] as? String) ?? ""
+                        if extType == "11" {
+                            if let val = ext["ExtentValue"] as? Int, (10...5000).contains(val) {
+                                pageCount = val
+                            } else if let str = ext["ExtentValue"] as? String,
+                                      let val = Int(str.filter(\.isNumber)), (10...5000).contains(val) {
+                                pageCount = val
+                            }
+                        }
+                    }
+                }
+                if let subjects = desc["Subject"] as? [[String: Any]] {
+                    for subj in subjects {
+                        if let code = subj["SubjectCode"] as? String,
+                           code.hasSuffix("79") || code.hasPrefix("9979") || code.hasPrefix("0979") {
+                            cCodeIsManga = true
+                        }
+                    }
+                }
+            }
+        }
+
+        let parsed = VolumeParser.parse(
+            title: title,
+            subtitle: "",
+            explicitSeries: nil,
+            explicitVolume: volumeField.isEmpty ? nil : volumeField
+        )
+        let finalSeries = !parsed.seriesName.isEmpty ? parsed.seriesName : seriesField
+        let mangaKeywords = ["コミックス", "コミック", "ジャンプ", "マガジン", "サンデー", "マンガ", "漫画"]
+        var subjects: [String] = []
+        if !seriesField.isEmpty { subjects.append(seriesField) }
+        if cCodeIsManga || mangaKeywords.contains(where: { seriesField.contains($0) || title.contains($0) }) {
+            subjects.append("manga")
+        }
+
+        let bookType = BookTypeClassifier.classify(
+            title: title,
+            subtitle: "",
+            publisher: publisher,
+            subjects: subjects,
+            ddc: [],
+            originalLanguage: "jpn"
+        )
+
+        return BookMetadataResult(
+            title: title,
+            subtitle: "",
+            authors: authors,
+            publisher: publisher,
+            publishedYear: year,
+            language: "Japanisch",
+            pageCount: pageCount,
+            bookType: bookType,
+            seriesName: finalSeries,
+            volumeNumber: parsed.volumeStart,
+            volumeEndNumber: parsed.volumeEnd,
+            coverURL: coverURL,
+            coverData: nil,
+            synopsis: synopsis,
+            source: "openBD (JP)"
+        )
+    }
+
+    public static func parseLibrisSE(data: Data, isbn: String) -> BookMetadataResult? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let xsearch = json["xsearch"] as? [String: Any],
+              let list = xsearch["list"] as? [[String: Any]],
+              let first = list.first else {
+            return nil
+        }
+
+        let rawTitle = ((first["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else { return nil }
+        let title = stripTrailingResponsibility(rawTitle)
+
+        var creatorList: [String] = []
+        if let creatorStr = first["creator"] as? String, !creatorStr.isEmpty {
+            creatorList = [creatorStr]
+        } else if let creators = first["creator"] as? [String] {
+            creatorList = creators
+        }
+        let authors = creatorList
+            .map { cleanExternalAuthor($0) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+
+        let rawPub = ((first["publisher"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let publisher = cleanExternalPublisher(rawPub)
+        let dateStr = (first["date"] as? String) ?? ""
+        let year = extractFourDigitYear(from: dateStr)
+        let rawLang = (first["language"] as? String) ?? ""
+        let mappedLang = mapLanguageCode(rawLang)
+        let language = mappedLang.isEmpty ? "Schwedisch" : mappedLang
+
+        let parsed = VolumeParser.parse(title: title, subtitle: "")
+        let bookType = BookTypeClassifier.classify(
+            title: title,
+            subtitle: "",
+            publisher: publisher,
+            subjects: [],
+            ddc: [],
+            originalLanguage: ""
+        )
+
+        return BookMetadataResult(
+            title: title,
+            subtitle: "",
+            authors: authors,
+            publisher: publisher,
+            publishedYear: year,
+            language: language,
+            pageCount: nil,
+            bookType: bookType,
+            seriesName: parsed.seriesName,
+            volumeNumber: parsed.volumeStart,
+            volumeEndNumber: parsed.volumeEnd,
+            coverURL: "",
+            coverData: nil,
+            synopsis: "",
+            source: "Libris (SE)"
+        )
+    }
+
+    public static func parseBNPoland(data: Data, isbn: String) -> BookMetadataResult? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let bibs = json["bibs"] as? [[String: Any]],
+              let first = bibs.first else {
+            return nil
+        }
+
+        let rawTitle = ((first["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else { return nil }
+        let title = stripTrailingResponsibility(rawTitle)
+
+        let rawAuthor = ((first["author"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let authors = cleanBNPolandAuthor(rawAuthor)
+
+        let rawPublisher = ((first["publisher"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let publisher = cleanBNPolandPublisher(rawPublisher)
+
+        let yearStr = (first["publicationYear"] as? String) ?? ""
+        let year = extractFourDigitYear(from: yearStr)
+        let rawLang = (first["language"] as? String) ?? ""
+        let mappedLang = mapLanguageCode(rawLang)
+        let language = mappedLang.isEmpty ? "Polnisch" : mappedLang
+
+        let subjects = [
+            first["genre"] as? String,
+            first["subject"] as? String,
+            first["formOfWork"] as? String
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+
+        let parsed = VolumeParser.parse(title: title, subtitle: "")
+        let bookType = BookTypeClassifier.classify(
+            title: title,
+            subtitle: "",
+            publisher: publisher,
+            subjects: subjects,
+            ddc: [],
+            originalLanguage: ""
+        )
+
+        return BookMetadataResult(
+            title: title,
+            subtitle: "",
+            authors: authors,
+            publisher: publisher,
+            publishedYear: year,
+            language: language,
+            pageCount: nil,
+            bookType: bookType,
+            seriesName: parsed.seriesName,
+            volumeNumber: parsed.volumeStart,
+            volumeEndNumber: parsed.volumeEnd,
+            coverURL: "",
+            coverData: nil,
+            synopsis: "",
+            source: "BN (PL)"
+        )
+    }
+
+    static func stripTrailingResponsibility(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = trimmed.range(of: " / ") {
+            let head = String(trimmed[..<range.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: " /:,;"))
+            if !head.isEmpty { return head }
+        }
+        return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: " /:,;"))
+    }
+
+    static func cleanExternalAuthor(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parenRange = s.range(of: #"\s*\((?:1[0-9]{3}|20[0-9]{2}|[^)]*?\d{4}[^)]*)\).*$"#, options: .regularExpression) {
+            s = String(s[..<parenRange.lowerBound])
+        }
+        if let commaDateRange = s.range(of: #",\s*(?:1[0-9]{3}|20[0-9]{2})-[\d\s]*.*$"#, options: .regularExpression) {
+            s = String(s[..<commaDateRange.lowerBound])
+        }
+        s = s.trimmingCharacters(in: CharacterSet(charactersIn: " ,:;"))
+        let parts = s.split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        if parts.count == 2, !parts[1].isEmpty {
+            return "\(parts[1]) \(parts[0])"
+        }
+        return s
+    }
+
+    static func cleanExternalPublisher(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: CharacterSet(charactersIn: " .,:;"))
+        if let colonRange = s.range(of: " : ") {
+            s = String(s[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let cityParen = s.range(of: #"\s*\([^()]+\)\s*$"#, options: .regularExpression) {
+            s = String(s[..<cityParen.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s.trimmingCharacters(in: CharacterSet(charactersIn: " .,:;"))
+    }
+
+    static func extractFourDigitYear(from raw: String) -> String {
+        let cleaned = raw.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+        guard let regex = try? NSRegularExpression(pattern: #"\b(19\d{2}|20\d{2})\b"#),
+              let match = regex.firstMatch(in: cleaned, range: NSRange(location: 0, length: (cleaned as NSString).length)) else {
+            return ""
+        }
+        return (cleaned as NSString).substring(with: match.range(at: 1))
+    }
+
+    private static func cleanBNPolandAuthor(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parenRegex = try? NSRegularExpression(pattern: #"^(.+?)\s*\(\d{4}\s*[-–].*$"#),
+           let m = parenRegex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
+           m.numberOfRanges >= 2 {
+            s = (s as NSString).substring(with: m.range(at: 1))
+        }
+        return cleanExternalAuthor(s)
+    }
+
+    private static func cleanBNPolandPublisher(_ raw: String) -> String {
+        let tokens = raw.trimmingCharacters(in: CharacterSet(charactersIn: " .,:;"))
+            .components(separatedBy: .whitespaces)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,:;")) }
+            .filter { !$0.isEmpty }
+        var seen: Set<String> = []
+        var unique: [String] = []
+        for token in tokens {
+            let key = token.lowercased()
+            if !seen.contains(key) {
+                seen.insert(key)
+                unique.append(token)
+            }
+        }
+        return unique.joined(separator: " ")
     }
 }
 
@@ -371,6 +909,7 @@ public final class DNBParser: NSObject, XMLParserDelegate {
     private var records: [[DataField]] = []
     private var currentRecord: [DataField] = []
     private var currentField: DataField?
+    private var currentControlFieldTag: String?
     private var currentSubfieldCode: String?
     private var currentText = ""
 
@@ -380,10 +919,49 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         parser.delegate = delegate
         guard parser.parse(), !delegate.records.isEmpty else { return nil }
 
-        guard let fields = delegate.records.first(where: { $0.contains(where: { $0.tag == "245" }) }) else {
-            return nil
+        var bestResult: BookMetadataResult?
+        var bestScore = Int.min
+
+        for fields in delegate.records where fields.contains(where: { $0.tag == "245" }) {
+            guard let candidate = buildMetadata(from: fields, forcedISBN: isbn, sourceName: sourceName)?.metadata else {
+                continue
+            }
+            let score = scoreRecord(fields: fields, metadata: candidate, targetISBN: isbn)
+            if score > bestScore {
+                bestScore = score
+                bestResult = candidate
+            }
         }
-        return buildMetadata(from: fields, forcedISBN: isbn, sourceName: sourceName)?.metadata
+        return bestResult
+    }
+
+    private static func scoreRecord(
+        fields: [DataField],
+        metadata: BookMetadataResult,
+        targetISBN: String
+    ) -> Int {
+        var score = 0
+        if let normTarget = ISBNUtils.normalize(targetISBN) {
+            let hasMatchingISBN = fields
+                .filter { $0.tag == "020" }
+                .flatMap { $0.all("a") }
+                .contains { rawA in
+                    let token = rawA.split(separator: " ").first.map(String.init) ?? rawA
+                    return ISBNUtils.normalize(token) == normTarget
+                }
+            if hasMatchingISBN {
+                score += 20
+            }
+        }
+        if !metadata.authors.isEmpty { score += 12 }
+        if !metadata.publisher.isEmpty { score += 10 }
+        if metadata.volumeNumber != nil { score += 8 }
+        if !metadata.seriesName.isEmpty { score += 6 }
+        if !metadata.synopsis.isEmpty { score += 6 }
+        if metadata.bookType != .sonstiges { score += 5 }
+        if metadata.pageCount != nil { score += 4 }
+        if !metadata.publishedYear.isEmpty { score += 4 }
+        return score
     }
 
     /// Parses all bibliographic records in a DNB SRU search response (used for online title search).
@@ -411,7 +989,15 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         let titleA = cleanMARC(f245?.first("a") ?? "")
         let subtitleB = cleanMARC(f245?.first("b") ?? "")
         let partNumN = cleanMARC(f245?.first("n") ?? "")
-        let partTitleP = cleanMARC(f245?.first("p") ?? "")
+        let rawPartTitleP = cleanMARC(f245?.first("p") ?? "")
+        let partTitleP: String = {
+            let normP = rawPartTitleP.trimmingCharacters(in: CharacterSet(charactersIn: " .")).lowercased()
+            let normN = partNumN.trimmingCharacters(in: CharacterSet(charactersIn: " .")).lowercased()
+            if !normP.isEmpty && normP == normN {
+                return ""
+            }
+            return rawPartTitleP
+        }()
         let originalTitle240 = cleanMARC(fields.first(where: { $0.tag == "240" })?.first("a") ?? "")
 
         guard !titleA.isEmpty else { return nil }
@@ -432,13 +1018,16 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         // Check per-ISBN volume number in matching 020 $q (e.g. Helveticat multi-volume records)
         let volumeFrom020 = extractVolumeForISBN(forcedISBN, from: fields)
 
-        // Series fields (490, 830, 800) - prefer fields that explicitly carry $v
-        let f830WithV = fields.first(where: { $0.tag == "830" && !cleanMARC($0.first("v") ?? "").isEmpty })
-        let f490WithV = fields.first(where: { $0.tag == "490" && !cleanMARC($0.first("v") ?? "").isEmpty })
-        let f800WithV = fields.first(where: { $0.tag == "800" && !cleanMARC($0.first("v") ?? "").isEmpty })
-        let f830 = f830WithV ?? fields.first(where: { $0.tag == "830" })
-        let f490 = f490WithV ?? fields.first(where: { $0.tag == "490" })
-        let f800 = f800WithV ?? fields.first(where: { $0.tag == "800" })
+        // Series fields (490, 830, 800) - ignore OCLC/internal placeholder strings and prefer fields with $v
+        let valid830 = fields.filter { $0.tag == "830" && !isGarbageSeriesValue($0.first("a") ?? "") }
+        let valid490 = fields.filter { $0.tag == "490" && !isGarbageSeriesValue($0.first("a") ?? "") }
+        let valid800 = fields.filter { $0.tag == "800" && !isGarbageSeriesValue($0.first("t") ?? "") }
+        let f830WithV = valid830.first(where: { !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f490WithV = valid490.first(where: { !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f800WithV = valid800.first(where: { !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f830 = f830WithV ?? valid830.first
+        let f490 = f490WithV ?? valid490.first
+        let f800 = f800WithV ?? valid800.first
 
         var explicitSeries: String?
         var explicitVolume: String?
@@ -511,9 +1100,31 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         var year = rawYear.components(separatedBy: CharacterSet.decimalDigits.inverted)
             .first(where: { $0.count == 4 }) ?? ""
 
-        // Language & Original Language (041)
+        // Language & Original Language (041 -> 008 -> ISBN region default)
         let f041 = fields.first(where: { $0.tag == "041" })
-        let lang = ISBNLookupService.mapLanguageCode(f041?.first("a") ?? "ger")
+        let raw041a = (f041?.first("a") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw008 = fields.first(where: { $0.tag == "008" })?.first("0") ?? ""
+        let lang008: String = {
+            guard raw008.count >= 38 else { return "" }
+            let start = raw008.index(raw008.startIndex, offsetBy: 35)
+            let end = raw008.index(raw008.startIndex, offsetBy: 38)
+            return String(raw008[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }()
+        let invalidLangCodes: Set<String> = ["", "und", "zxx", "mul", "|||"]
+        let germanCatalogs: Set<String> = ["DNB", "ÖVK (ÖB)", "K10plus", "HBZ (NRW)", "ÖNB (AT)"]
+        let pickedLangCode: String = {
+            if !invalidLangCodes.contains(raw041a.lowercased()) {
+                return raw041a
+            }
+            if !invalidLangCodes.contains(lang008.lowercased()) {
+                return lang008
+            }
+            if germanCatalogs.contains(sourceName) {
+                return "ger"
+            }
+            return ISBNRegion.detect(isbn: resolvedISBN).defaultLanguageCode
+        }()
+        let lang = ISBNLookupService.mapLanguageCode(pickedLangCode)
         let origLang = (f041?.first("h") ?? "").lowercased()
 
         // Page count (300 $a e.g. "205 S." or "384 Seiten")
@@ -596,6 +1207,19 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             source: sourceName
         )
         return (isbn: resolvedISBN, metadata: result)
+    }
+
+    static func isGarbageSeriesValue(_ raw: String) -> Bool {
+        let cleaned = cleanMARC(raw)
+        if cleaned.isEmpty { return true }
+        let lower = cleaned.lowercased()
+        if lower.contains("oclc.") || lower.contains("domainlayer.") {
+            return true
+        }
+        if cleaned.range(of: #"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){2,}$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     private static func clean490Series(_ raw: String) -> String {
@@ -711,6 +1335,9 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         } else if local == "record" && (attributeDict["type"] == "Bibliographic" || inRecordData) {
             inRecord = true
             currentRecord = []
+        } else if inRecord && local == "controlfield", let tag = attributeDict["tag"] {
+            currentControlFieldTag = tag
+            currentText = ""
         } else if inRecord && local == "datafield", let tag = attributeDict["tag"] {
             currentField = DataField(tag: tag)
         } else if inRecord && currentField != nil && local == "subfield", let code = attributeDict["code"] {
@@ -720,7 +1347,7 @@ public final class DNBParser: NSObject, XMLParserDelegate {
     }
 
     public func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if currentSubfieldCode != nil {
+        if currentSubfieldCode != nil || currentControlFieldTag != nil {
             currentText += string
         }
     }
@@ -730,6 +1357,10 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         if local == "subfield", let code = currentSubfieldCode {
             currentField?.subfields.append((code: code, value: currentText))
             currentSubfieldCode = nil
+            currentText = ""
+        } else if local == "controlfield", let tag = currentControlFieldTag {
+            currentRecord.append(DataField(tag: tag, subfields: [(code: "0", value: currentText)]))
+            currentControlFieldTag = nil
             currentText = ""
         } else if local == "datafield", let field = currentField {
             currentRecord.append(field)
@@ -845,5 +1476,216 @@ public enum BookTypeClassifier {
         }
 
         return .sonstiges
+    }
+}
+
+// MARK: - Dublin Core SRU Parser (BnF FR, KB Netherlands)
+
+public final class DublinCoreSRUParser: NSObject, XMLParserDelegate {
+    private var inRecordData = false
+    private var currentTag: String?
+    private var currentText = ""
+    private var currentFields: [String: [String]] = [:]
+    private var records: [[String: [String]]] = []
+
+    public static func parse(xmlData: Data, isbn: String, sourceName: String) -> BookMetadataResult? {
+        let delegate = DublinCoreSRUParser()
+        let parser = XMLParser(data: xmlData)
+        parser.delegate = delegate
+        guard parser.parse(), !delegate.records.isEmpty else { return nil }
+
+        let normTarget = ISBNUtils.normalize(isbn) ?? ""
+        var bestResult: BookMetadataResult?
+        var bestScore = Int.min
+
+        for dc in delegate.records {
+            guard let candidate = buildMetadata(from: dc, isbn: isbn, sourceName: sourceName) else {
+                continue
+            }
+            var score = 0
+            if !normTarget.isEmpty {
+                let ids = dc["identifier"] ?? []
+                let matchesID = ids.contains { rawID in
+                    let digits = rawID.filter(\.isNumber)
+                    return digits.contains(normTarget) || ISBNUtils.normalize(rawID) == normTarget
+                }
+                if matchesID { score += 20 }
+            }
+            if !candidate.authors.isEmpty { score += 12 }
+            if !candidate.publisher.isEmpty { score += 10 }
+            if candidate.pageCount != nil { score += 6 }
+            if !candidate.publishedYear.isEmpty { score += 4 }
+            if !candidate.seriesName.isEmpty { score += 4 }
+            if score > bestScore {
+                bestScore = score
+                bestResult = candidate
+            }
+        }
+        return bestResult
+    }
+
+    private static func buildMetadata(
+        from dc: [String: [String]],
+        isbn: String,
+        sourceName: String
+    ) -> BookMetadataResult? {
+        guard let rawTitle = dc["title"]?.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return nil
+        }
+        let title = ISBNLookupService.stripTrailingResponsibility(rawTitle)
+        guard !title.isEmpty else { return nil }
+
+        var authorsList: [String] = []
+        for rawCreator in dc["creator"] ?? [] {
+            let cleaned = ISBNLookupService.cleanExternalAuthor(rawCreator)
+            if !cleaned.isEmpty && !authorsList.contains(cleaned) {
+                authorsList.append(cleaned)
+            }
+        }
+
+        let publisher = ISBNLookupService.cleanExternalPublisher(dc["publisher"]?.first ?? "")
+
+        var year = ""
+        for rawDate in dc["date"] ?? [] {
+            let extracted = ISBNLookupService.extractFourDigitYear(from: rawDate)
+            if !extracted.isEmpty {
+                year = extracted
+                break
+            }
+        }
+
+        var pageCount: Int?
+        if let formatRegex = try? NSRegularExpression(
+            pattern: #"(\d{2,4})\s*(?:p\.|pp\.|S\.|Seiten|blz\.|pages)"#,
+            options: .caseInsensitive
+        ) {
+            for fmt in dc["format"] ?? [] {
+                let ns = fmt as NSString
+                if let match = formatRegex.firstMatch(in: fmt, range: NSRange(location: 0, length: ns.length)),
+                   match.numberOfRanges >= 2,
+                   let val = Int(ns.substring(with: match.range(at: 1))),
+                   (10...5000).contains(val) {
+                    pageCount = val
+                    break
+                }
+            }
+        }
+
+        var language = ""
+        for rawLang in dc["language"] ?? [] {
+            let mapped = ISBNLookupService.mapLanguageCode(rawLang)
+            if !mapped.isEmpty {
+                language = mapped
+                break
+            }
+        }
+        if language.isEmpty {
+            let defaultCode = ISBNRegion.detect(isbn: isbn).defaultLanguageCode
+            language = ISBNLookupService.mapLanguageCode(defaultCode)
+        }
+
+        var explicitSeries: String?
+        var explicitVolume: String?
+        var synopsisParts: [String] = []
+
+        if let collectionRegex = try? NSRegularExpression(
+            pattern: #"^collection\s*:\s*([^;\n]+?)(?:\s*;\s*([^\n]+))?$"#,
+            options: .caseInsensitive
+        ) {
+            for desc in dc["description"] ?? [] {
+                let trimmed = desc.trimmingCharacters(in: .whitespacesAndNewlines)
+                let lower = trimmed.lowercased()
+                if lower.hasPrefix("code à barres") { continue }
+                let ns = trimmed as NSString
+                if let match = collectionRegex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)),
+                   match.numberOfRanges >= 2 {
+                    explicitSeries = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if match.range(at: 2).location != NSNotFound {
+                        explicitVolume = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    continue
+                }
+                synopsisParts.append(trimmed)
+            }
+        }
+
+        let synopsisCandidate = SynopsisCleaner.clean(synopsisParts.joined(separator: "\n\n"))
+        let synopsis = synopsisCandidate.count >= 30 ? synopsisCandidate : ""
+        let subjects = dc["subject"] ?? []
+
+        let parsed = VolumeParser.parse(
+            title: title,
+            subtitle: "",
+            explicitSeries: explicitSeries,
+            explicitVolume: explicitVolume
+        )
+        let bookType = BookTypeClassifier.classify(
+            title: title,
+            subtitle: "",
+            publisher: publisher,
+            subjects: subjects,
+            ddc: [],
+            originalLanguage: ""
+        )
+
+        return BookMetadataResult(
+            title: title,
+            subtitle: "",
+            authors: authorsList.joined(separator: ", "),
+            publisher: publisher,
+            publishedYear: year,
+            language: language,
+            pageCount: pageCount,
+            bookType: bookType,
+            seriesName: parsed.seriesName,
+            volumeNumber: parsed.volumeStart,
+            volumeEndNumber: parsed.volumeEnd,
+            coverURL: "",
+            coverData: nil,
+            synopsis: synopsis,
+            source: sourceName
+        )
+    }
+
+    public func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let local = elementName.components(separatedBy: ":").last ?? elementName
+        if local == "recordData" {
+            inRecordData = true
+            currentFields = [:]
+            currentTag = nil
+            currentText = ""
+        } else if inRecordData {
+            let lowerElement = elementName.lowercased()
+            if lowerElement.hasPrefix("dc:") || lowerElement.hasPrefix("dcterms:") {
+                currentTag = local.lowercased()
+                currentText = ""
+            }
+        }
+    }
+
+    public func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if currentTag != nil {
+            currentText += string
+        }
+    }
+
+    public func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        let local = elementName.components(separatedBy: ":").last ?? elementName
+        if local == "recordData" {
+            if !currentFields.isEmpty {
+                records.append(currentFields)
+            }
+            inRecordData = false
+            currentFields = [:]
+            currentTag = nil
+            currentText = ""
+        } else if inRecordData, let tag = currentTag, local.lowercased() == tag {
+            let trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                currentFields[tag, default: []].append(trimmed)
+            }
+            currentTag = nil
+            currentText = ""
+        }
     }
 }

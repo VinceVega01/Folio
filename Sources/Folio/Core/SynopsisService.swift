@@ -170,6 +170,11 @@ public final class SynopsisLookupService {
             return fromDNB
         }
 
+        // 1c. Query ÖVK public-library SRU by ISBN for 520 synopsis
+        if !cleanISBN.isEmpty, let fromOEVK = await fetchFromOEVKSRU(isbn: cleanISBN), fromOEVK.count >= 30 {
+            return fromOEVK
+        }
+
         // 2. Apple Books Search API (often has rich German/English back-cover blurbs)
         if let fromApple = await fetchFromAppleBooks(title: title, author: author, language: language),
            fromApple.count >= 30 {
@@ -213,7 +218,7 @@ public final class SynopsisLookupService {
     }
 
     private func fetchFromDNBSRU(isbn: String) async -> String? {
-        guard let url = URL(string: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=3") else {
+        guard let url = URL(string: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=5") else {
             return nil
         }
         do {
@@ -228,6 +233,25 @@ public final class SynopsisLookupService {
                 if !meta.synopsisURL.isEmpty {
                     return await fetchTextFromDNBDeposit(urlString: meta.synopsisURL)
                 }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchFromOEVKSRU(isbn: String) async -> String? {
+        guard let url = URL(string: "https://sru.k10plus.de/oevk?version=1.1&operation=searchRetrieve&query=pica.isb%3D\(isbn)&recordSchema=marcxml&maximumRecords=5") else {
+            return nil
+        }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            if let meta = DNBParser.parse(xmlData: data, isbn: isbn, sourceName: "ÖVK (ÖB)"),
+               !meta.synopsis.isEmpty {
+                return meta.synopsis
             }
             return nil
         } catch {

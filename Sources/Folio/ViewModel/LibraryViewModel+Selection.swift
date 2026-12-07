@@ -446,7 +446,7 @@ extension LibraryViewModel {
         showBanner(ScanBanner(
             kind: .loading,
             title: "Aktualisiere \(targets.count) \(targets.count == 1 ? "Buch" : "Bücher") …",
-            subtitle: "Frage DNB / Google Books / Open Library ab",
+            subtitle: "Frage DACH- & internationale Kataloge ab",
             bookID: nil
         ))
 

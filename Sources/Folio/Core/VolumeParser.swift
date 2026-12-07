@@ -157,8 +157,43 @@ public enum VolumeParser {
         ) {
             let series = cleanSeriesName(m[1])
             let numStr = m[2].replacingOccurrences(of: ",", with: ".")
-            if !series.isEmpty, let num = Double(numStr), num <= 500 {
+            let volPrefixes = ["band", "bd", "bd.", "vol", "vol.", "volume", "teil", "nr", "nr.", "no", "no.", "#"]
+            if !series.isEmpty,
+               !volPrefixes.contains(series.lowercased()),
+               let num = Double(numStr),
+               num <= 500 {
                 return ParsedSeriesVolume(seriesName: series, volumeStart: num, volumeEnd: nil, cleanedTitle: title)
+            }
+        }
+
+        // Pattern 3b: Parenthetical trailing range (e.g. "Naruto (1-3)")
+        if let m = firstMatch(
+            pattern: #"^(.{2,}?)\s*\(\s*(?:(?:band|bd\.?|vol\.?|volume|teil|nr\.?|#)\s*)?0*(\d{1,3})\s*[-–—/]\s*0*(\d{1,3})\s*\)$"#,
+            in: title
+        ) {
+            let series = cleanSeriesName(m[1])
+            if !series.isEmpty, let s = Double(m[2]), let e = Double(m[3]), e > s, (e - s) <= 20, s <= 200 {
+                return ParsedSeriesVolume(seriesName: series, volumeStart: s, volumeEnd: e, cleanedTitle: title)
+            }
+        }
+
+        // Pattern 3c: Parenthetical trailing single volume (e.g. "Horimiya (14)", "Horimiya (Band 14)")
+        if let m = firstMatch(
+            pattern: #"^(.{2,}?)\s*\(\s*(?:(?:band|bd\.?|vol\.?|volume|teil|nr\.?|#)\s*)?0*(\d{1,3}(?:[.,]5)?)\s*\)$"#,
+            in: title
+        ) {
+            let candidateSeries = cleanSeriesName(m[1])
+            let numStr = m[2].replacingOccurrences(of: ",", with: ".")
+            if !candidateSeries.isEmpty,
+               !candidateSeries.allSatisfy({ $0.isNumber }),
+               let num = Double(numStr),
+               num >= 0 && num <= 250 {
+                let lower = candidateSeries.lowercased()
+                let blacklistPrefixes = ["top", "die ", "der ", "das ", "ein ", "eine ", "jahr", "tag", "kapitel"]
+                let looksBlacklisted = blacklistPrefixes.contains(where: { lower == $0.trimmingCharacters(in: .whitespaces) })
+                if !looksBlacklisted {
+                    return ParsedSeriesVolume(seriesName: candidateSeries, volumeStart: num, volumeEnd: nil, cleanedTitle: title)
+                }
             }
         }
 
@@ -173,10 +208,10 @@ public enum VolumeParser {
             }
         }
 
-        // Pattern 5: Manga-style trailing number (e.g. "Chainsaw Man 04", "One Piece 12: Die Legende", "Demon Slayer 01")
+        // Pattern 5: Manga-style trailing number (e.g. "Chainsaw Man 04", "One Piece 12: Die Legende", "We Never Learn: 01")
         // Avoid false positives on standalone years (>300) or single-word numbers.
         if let m = firstMatch(
-            pattern: #"^([A-Za-zÄÖÜäöüß0-9'’!?.&\-\s]{2,}?)\s+0*(\d{1,3}(?:[.,]5)?)(?:\s*[:\-–—]\s*.+|\s*$)"#,
+            pattern: #"^([\p{L}\p{N}'’!?.&;,\-\s/]{2,}?)(?:\s*[:,]\s*|\s+)0*(\d{1,3}(?:[.,]5)?)(?:\s*[:\-–—]\s*.+|\s*$)"#,
             in: title
         ) {
             let candidateSeries = cleanSeriesName(m[1])

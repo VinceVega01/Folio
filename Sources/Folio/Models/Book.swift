@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable {
+public enum BookType: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
     case manga = "manga"
     case roman = "roman"
     case fantasySciFi = "fantasy_scifi"

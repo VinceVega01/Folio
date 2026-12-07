@@ -110,6 +110,52 @@ function parseVolumeFromTitle(title) {
     }
   }
 
+  // Parenthetical series + number at end: "Der Stein der Weisen (Harry Potter 1)"
+  const parenSeriesRegex = /\(([^()]{2,60}?)\s+(?:band|bd\.?|vol\.?|teil|#)?\s*0*(\d{1,3}(?:[.,]5)?)\s*\)$/i;
+  m = cleanTitle.match(parenSeriesRegex);
+  if (m) {
+    const v = Number(m[2].replace(',', '.'));
+    const series = cleanSeriesName(m[1]);
+    if (
+      series &&
+      !/^(?:band|bd\.?|vol\.?|volume|teil|nr\.?|no\.?|#)$/i.test(series) &&
+      !Number.isNaN(v) &&
+      v <= 500
+    ) {
+      return { seriesName: series, volumeStart: v, volumeEnd: null, cleanedTitle: cleanTitle };
+    }
+  }
+
+  // Parenthetical trailing range: "Naruto (1-3)", "Naruto (Band 1-3)"
+  const parenRangeRegex = /^(.{2,}?)\s*\(\s*(?:(?:band|bd\.?|vol\.?|volume|teil|nr\.?|#)\s*)?0*(\d{1,3})\s*[-–—/]\s*0*(\d{1,3})\s*\)$/i;
+  m = cleanTitle.match(parenRangeRegex);
+  if (m) {
+    const s = Number(m[2]);
+    const e = Number(m[3]);
+    const series = cleanSeriesName(m[1]);
+    if (series && !Number.isNaN(s) && !Number.isNaN(e) && e > s && e - s <= 20 && s <= 200) {
+      return { seriesName: series, volumeStart: s, volumeEnd: e, cleanedTitle: cleanTitle };
+    }
+  }
+
+  // Parenthetical trailing single volume: "Horimiya (14)", "Horimiya (Band 14)"
+  const parenSingleRegex = /^(.{2,}?)\s*\(\s*(?:(?:band|bd\.?|vol\.?|volume|teil|nr\.?|#)\s*)?0*(\d{1,3}(?:[.,]5)?)\s*\)$/i;
+  m = cleanTitle.match(parenSingleRegex);
+  if (m) {
+    const num = Number(m[2].replace(',', '.'));
+    const series = cleanSeriesName(m[1]);
+    if (
+      series &&
+      !/^\d+$/.test(series) &&
+      !Number.isNaN(num) &&
+      num >= 0 &&
+      num <= 250 &&
+      !['top', 'die', 'der', 'das', 'ein', 'eine', 'jahr', 'tag', 'kapitel'].includes(series.toLowerCase())
+    ) {
+      return { seriesName: series, volumeStart: num, volumeEnd: null, cleanedTitle: cleanTitle };
+    }
+  }
+
   // Trailing range without keyword: "Dragon Ball 1-3"
   const trailingRangeRegex = /^(.+?)\s+0*(\d{1,3})\s*[-–—/]\s*0*(\d{1,3})\s*$/;
   m = cleanTitle.match(trailingRangeRegex);

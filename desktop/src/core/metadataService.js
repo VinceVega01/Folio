@@ -130,7 +130,64 @@ function mapLanguageCode(raw) {
   if (s === 'fre' || s === 'fra' || s === 'fr') return 'Französisch';
   if (s === 'ita' || s === 'it') return 'Italienisch';
   if (s === 'spa' || s === 'es') return 'Spanisch';
-  return raw || '';
+  if (s === 'kor' || s === 'ko') return 'Koreanisch';
+  if (s === 'dut' || s === 'nld' || s === 'nl' || s === 'nederlands') return 'Niederländisch';
+  if (s === 'swe' || s === 'sv' || s === 'svenska') return 'Schwedisch';
+  if (s === 'nor' || s === 'nob' || s === 'nno' || s === 'no' || s === 'norsk') return 'Norwegisch';
+  if (s === 'pol' || s === 'pl' || s === 'polski') return 'Polnisch';
+  if (s === 'chi' || s === 'zho' || s === 'zh') return 'Chinesisch';
+  if (s === 'por' || s === 'pt') return 'Portugiesisch';
+  if (s === 'rus' || s === 'ru') return 'Russisch';
+  if (!s || s === 'und' || s === 'zxx' || s === 'mul' || s === '|||') return '';
+  return raw ? String(raw).toUpperCase() : '';
+}
+
+function detectISBNRegion(rawIsbn) {
+  const norm = normalizeISBN(rawIsbn);
+  const digits = norm || String(rawIsbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+  if (digits.length < 5) return { region: 'international', defaultLanguageCode: '' };
+  if (digits.startsWith('9783')) return { region: 'dach', defaultLanguageCode: 'ger' };
+  if (digits.startsWith('9782') || digits.startsWith('97910')) return { region: 'francophone', defaultLanguageCode: 'fre' };
+  if (digits.startsWith('9780') || digits.startsWith('9781')) return { region: 'english', defaultLanguageCode: 'eng' };
+  if (digits.startsWith('9784')) return { region: 'japan', defaultLanguageCode: 'jpn' };
+  if (digits.startsWith('97890') || digits.startsWith('97894')) return { region: 'netherlands', defaultLanguageCode: 'dut' };
+  if (digits.startsWith('97891')) return { region: 'sweden', defaultLanguageCode: 'swe' };
+  if (digits.startsWith('97882')) return { region: 'norway', defaultLanguageCode: 'nor' };
+  if (digits.startsWith('97883')) return { region: 'poland', defaultLanguageCode: 'pol' };
+  return { region: 'international', defaultLanguageCode: '' };
+}
+
+function catalogWavesForRegion(region) {
+  switch (region) {
+    case 'dach':
+      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'k10plus', 'hbz', 'oenb'], ['googleBooks', 'openLibrary', 'loc']];
+    case 'francophone':
+      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'bnf'], ['k10plus', 'oenb', 'googleBooks', 'openLibrary', 'loc']];
+    case 'english':
+      return [['loc', 'openLibrary'], ['dnb', 'oevk', 'k10plus', 'helveticat', 'swisscovery'], ['googleBooks']];
+    case 'japan':
+      return [['openbd'], ['dnb', 'oevk', 'k10plus', 'openLibrary', 'loc', 'googleBooks']];
+    case 'netherlands':
+      return [['kbNL'], ['dnb', 'oevk', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+    case 'sweden':
+      return [['librisSE'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+    case 'norway':
+      return [['bibsysNO'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+    case 'poland':
+      return [['bnPL'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+    case 'international':
+    default:
+      return [['dnb', 'oevk', 'helveticat', 'swisscovery', 'k10plus', 'oenb'], ['loc', 'bnf', 'openLibrary', 'googleBooks']];
+  }
+}
+
+function isGarbageSeriesValue(raw) {
+  const cleaned = cleanDnbTitle(raw);
+  if (!cleaned) return true;
+  const lower = cleaned.toLowerCase();
+  if (lower.includes('oclc.') || lower.includes('domainlayer.')) return true;
+  if (/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){2,}$/.test(cleaned)) return true;
+  return false;
 }
 
 function clean490Series(raw) {
@@ -199,7 +256,10 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '', sourceName = 'DNB')
   if (!rawTitle) return null;
 
   const partNumber = cleanDnbTitle(getSubfield(fields, '245', 'n'));
-  const partTitle = cleanDnbTitle(getSubfield(fields, '245', 'p'));
+  const rawPartTitle = cleanDnbTitle(getSubfield(fields, '245', 'p'));
+  const normPartNum = partNumber.replace(/[.\s]+$/g, '').toLowerCase();
+  const normPartTitle = rawPartTitle.replace(/[.\s]+$/g, '').toLowerCase();
+  const partTitle = normPartTitle && normPartTitle === normPartNum ? '' : rawPartTitle;
   const subtitleRaw = cleanDnbTitle(getSubfield(fields, '245', 'b'));
   const originalTitle = cleanDnbTitle(getSubfield(fields, '240', 'a') || getSubfield(fields, '730', 'a'));
 
@@ -213,11 +273,21 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '', sourceName = 'DNB')
   let publishedYear = yearMatch ? yearMatch[1] : '';
 
   const extent = getSubfield(fields, '300', 'a');
-  const pageMatch = extent.match(/(\d{2,5})\s*(?:Seiten|S\.|pages|p\.)/i);
+  const pageMatch = extent.match(/(\d{2,5})\s*(?:(?:ungezählte|gezählte|unpaginierte|unnumbered)\s+)?(?:Seiten|S\.|pages|p\.)/i);
   let pageCount = pageMatch ? Number(pageMatch[1]) : null;
 
-  const langCode = getSubfield(fields, '041', 'a') || (fields.find((f) => f.tag === '008')?.value || '').slice(35, 38);
-  const language = mapLanguageCode(langCode);
+  const raw041a = getSubfield(fields, '041', 'a').trim();
+  const raw008 = (fields.find((f) => f.tag === '008')?.value || '').slice(35, 38).trim();
+  const invalidLangs = new Set(['', 'und', 'zxx', 'mul', '|||']);
+  const germanCatalogs = new Set(['DNB', 'ÖVK (ÖB)', 'K10plus', 'HBZ (NRW)', 'ÖNB (AT)']);
+  const pickedLangCode = !invalidLangs.has(raw041a.toLowerCase())
+    ? raw041a
+    : !invalidLangs.has(raw008.toLowerCase())
+      ? raw008
+      : germanCatalogs.has(sourceName)
+        ? 'ger'
+        : detectISBNRegion(fallbackIsbn).defaultLanguageCode;
+  const language = mapLanguageCode(pickedLangCode);
 
   const dnbGroup = getSubfield(fields, '084', 'a');
   const ddc = getSubfield(fields, '082', 'a');
@@ -231,7 +301,11 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '', sourceName = 'DNB')
 
   // Prefer series fields with explicit $v before falling back to volume-less 490/830/800
   const getSeriesPair = (tag, titleCode) => {
-    const matching = fields.filter((f) => f.tag === tag);
+    const matching = fields.filter((f) => {
+      if (f.tag !== tag) return false;
+      const rawName = f.subfields.find((s) => s.code === titleCode)?.value || '';
+      return !isGarbageSeriesValue(rawName);
+    });
     const withV = matching.find((f) => f.subfields.some((s) => s.code === 'v' && cleanDnbTitle(s.value)));
     const chosen = withV || matching[0];
     if (!chosen) return { name: '', vol: '' };
@@ -357,40 +431,503 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
+function scoreMarcCandidate(fields, meta, fallbackIsbn = '') {
+  let score = 0;
+  const normTarget = normalizeISBN(fallbackIsbn);
+  if (normTarget) {
+    const hasMatchingISBN = getAllSubfields(fields, '020', 'a').some(
+      (rawA) => normalizeISBN(rawA.split(/\s+/)[0]) === normTarget
+    );
+    if (hasMatchingISBN) score += 20;
+  }
+  if (meta.authors) score += 12;
+  if (meta.publisher) score += 10;
+  if (meta.volumeNumber !== null && meta.volumeNumber !== undefined) score += 8;
+  if (meta.seriesName) score += 6;
+  if (meta.synopsis) score += 6;
+  if (meta.bookType && meta.bookType !== 'sonstiges') score += 5;
+  if (meta.pageCount !== null && meta.pageCount !== undefined) score += 4;
+  if (meta.publishedYear) score += 4;
+  return score;
+}
+
+function selectBestMarcRecord(xmlText, fallbackIsbn = '', sourceName = 'DNB') {
+  const records = parseMarcXMLRecords(xmlText);
+  let bestMeta = null;
+  let bestScore = -Infinity;
+  for (const fields of records) {
+    const meta = extractDnbRecordMetadata(fields, fallbackIsbn, sourceName);
+    if (!meta) continue;
+    const score = scoreMarcCandidate(fields, meta, fallbackIsbn);
+    if (score > bestScore) {
+      bestScore = score;
+      bestMeta = meta;
+    }
+  }
+  return bestMeta;
+}
+
 async function lookupMARCSRU(url, isbn, sourceName) {
   try {
-    const resp = await fetchWithTimeout(url);
+    const resp = await fetchWithTimeout(url, {}, 7000);
     if (!resp.ok) return null;
     const xml = await resp.text();
-    const records = parseMarcXMLRecords(xml);
-    for (const fields of records) {
-      const meta = extractDnbRecordMetadata(fields, isbn, sourceName);
-      if (meta) return meta;
-    }
-    return null;
+    return selectBestMarcRecord(xml, isbn, sourceName);
   } catch {
     return null;
   }
 }
 
 async function lookupDNB(isbn) {
-  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${encodeURIComponent(isbn)}&recordSchema=MARC21-xml&maximumRecords=3`;
+  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${encodeURIComponent(isbn)}&recordSchema=MARC21-xml&maximumRecords=5`;
   return lookupMARCSRU(url, isbn, 'DNB');
 }
 
+async function lookupOEVK(isbn) {
+  const url = `https://sru.k10plus.de/oevk?version=1.1&operation=searchRetrieve&query=pica.isb%3D${encodeURIComponent(isbn)}&maximumRecords=5&recordSchema=marcxml`;
+  return lookupMARCSRU(url, isbn, 'ÖVK (ÖB)');
+}
+
 async function lookupHelveticat(isbn) {
-  const url = `https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=3`;
+  const url = `https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
   return lookupMARCSRU(url, isbn, 'Helveticat (CH)');
 }
 
+async function lookupSwisscovery(isbn) {
+  const url = `https://swisscovery.slsp.ch/view/sru/41SLSP_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
+  return lookupMARCSRU(url, isbn, 'Swisscovery (CH)');
+}
+
 async function lookupK10plus(isbn) {
-  const url = `https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D${encodeURIComponent(isbn)}&maximumRecords=3&recordSchema=marcxml`;
+  const url = `https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D${encodeURIComponent(isbn)}&maximumRecords=5&recordSchema=marcxml`;
   return lookupMARCSRU(url, isbn, 'K10plus');
 }
 
+async function lookupHBZ(isbn) {
+  const url = `https://hbz-network.alma.exlibrisgroup.com/view/sru/49HBZ_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
+  return lookupMARCSRU(url, isbn, 'HBZ (NRW)');
+}
+
 async function lookupOENB(isbn) {
-  const url = `https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=3`;
+  const url = `https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
   return lookupMARCSRU(url, isbn, 'ÖNB (AT)');
+}
+
+async function lookupLoC(isbn) {
+  const url = `https://lx2.loc.gov/sru/LCDB?version=1.1&operation=searchRetrieve&query=bath.isbn%3D${encodeURIComponent(isbn)}&recordSchema=marcxml&maximumRecords=5`;
+  return lookupMARCSRU(url, isbn, 'Library of Congress (US)');
+}
+
+async function lookupBibsysNO(isbn) {
+  const url = `https://bibsys.alma.exlibrisgroup.com/view/sru/47BIBSYS_NETWORK?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
+  return lookupMARCSRU(url, isbn, 'Bibsys (NO)');
+}
+
+function stripTrailingResponsibility(raw) {
+  const s = String(raw || '').trim();
+  const slashIdx = s.indexOf(' / ');
+  const head = slashIdx !== -1 ? s.slice(0, slashIdx) : s;
+  return head.replace(/[\s/:,;]+$/g, '').trim();
+}
+
+function cleanExternalAuthor(raw) {
+  let s = String(raw || '').trim();
+  s = s.replace(/\s*\((?:1[0-9]{3}|20[0-9]{2}|[^)]*?\d{4}[^)]*)\).*$/, '');
+  s = s.replace(/,\s*(?:1[0-9]{3}|20[0-9]{2})-[\d\s]*.*$/, '');
+  s = s.replace(/[\s,:;]+$/g, '').trim();
+  const commaIdx = s.indexOf(',');
+  if (commaIdx !== -1) {
+    const last = s.slice(0, commaIdx).trim();
+    const first = s.slice(commaIdx + 1).trim();
+    if (first) return `${first} ${last}`;
+  }
+  return s;
+}
+
+function cleanExternalPublisher(raw) {
+  let s = String(raw || '').replace(/[\s.,:;]+$/g, '').trim();
+  const colonIdx = s.indexOf(' : ');
+  if (colonIdx !== -1) s = s.slice(colonIdx + 3).trim();
+  s = s.replace(/\s*\([^()]+\)\s*$/, '').trim();
+  return s.replace(/[\s.,:;]+$/g, '').trim();
+}
+
+function extractFourDigitYear(raw) {
+  const cleaned = String(raw || '').replace(/[\[\]]/g, '');
+  const m = cleaned.match(/\b(19\d{2}|20\d{2})\b/);
+  return m ? m[1] : '';
+}
+
+function parseDublinCoreSRU(xmlText, isbn = '', sourceName = 'BnF (FR)') {
+  if (!xmlText || typeof xmlText !== 'string') return null;
+  const rdRegex = /<(?:[a-z0-9_]+:)?recordData\b[^>]*>([\s\S]*?)<\/(?:[a-z0-9_]+:)?recordData>/gi;
+  const normTarget = normalizeISBN(isbn) || '';
+  let bestMeta = null;
+  let bestScore = -Infinity;
+  let rdMatch;
+
+  while ((rdMatch = rdRegex.exec(xmlText)) !== null) {
+    const body = rdMatch[1];
+    const dc = {};
+    const tagRegex = /<(?:dc|dcterms):([a-zA-Z0-9_]+)\b[^>]*>([\s\S]*?)<\/(?:dc|dcterms):\1>/gi;
+    let tMatch;
+    while ((tMatch = tagRegex.exec(body)) !== null) {
+      const tag = tMatch[1].toLowerCase();
+      const val = decodeXmlEntities(tMatch[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+      if (!val) continue;
+      if (!dc[tag]) dc[tag] = [];
+      dc[tag].push(val);
+    }
+
+    const rawTitle = (dc.title || [])[0];
+    if (!rawTitle) continue;
+    const title = stripTrailingResponsibility(rawTitle);
+    if (!title) continue;
+
+    const authors = (dc.creator || [])
+      .map(cleanExternalAuthor)
+      .filter(Boolean)
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .join(', ');
+    const publisher = cleanExternalPublisher((dc.publisher || [])[0] || '');
+
+    let publishedYear = '';
+    for (const d of dc.date || []) {
+      const y = extractFourDigitYear(d);
+      if (y) {
+        publishedYear = y;
+        break;
+      }
+    }
+
+    let pageCount = null;
+    for (const fmt of dc.format || []) {
+      const pm = fmt.match(/(\d{2,4})\s*(?:p\.|pp\.|S\.|Seiten|blz\.|pages)/i);
+      if (pm) {
+        const val = Number(pm[1]);
+        if (val >= 10 && val <= 5000) {
+          pageCount = val;
+          break;
+        }
+      }
+    }
+
+    let language = '';
+    for (const rl of dc.language || []) {
+      const mapped = mapLanguageCode(rl);
+      if (mapped) {
+        language = mapped;
+        break;
+      }
+    }
+    if (!language) {
+      language = mapLanguageCode(detectISBNRegion(isbn).defaultLanguageCode);
+    }
+
+    let explicitSeries = null;
+    let explicitVolume = null;
+    const synParts = [];
+    for (const desc of dc.description || []) {
+      if (/^code à barres/i.test(desc)) continue;
+      const cm = desc.match(/^collection\s*:\s*([^;\n]+?)(?:\s*;\s*([^\n]+))?$/i);
+      if (cm) {
+        explicitSeries = cm[1].trim();
+        explicitVolume = cm[2] ? cm[2].trim() : null;
+        continue;
+      }
+      synParts.push(desc);
+    }
+
+    const synopsisCleaned = cleanSynopsisHTML(synParts.join('\n\n'));
+    const synopsis = synopsisCleaned.length >= 30 ? synopsisCleaned : '';
+    const subjects = dc.subject || [];
+
+    const parsed = parseVolume({
+      title,
+      subtitle: '',
+      explicitSeries,
+      explicitVolume
+    });
+
+    const meta = {
+      isbn: normTarget || isbn,
+      title,
+      originalTitle: '',
+      subtitle: '',
+      authors,
+      publisher,
+      publishedYear,
+      language,
+      pageCount,
+      bookType: classifyBook({ title, publisher, subjects }),
+      seriesName: parsed.seriesName,
+      volumeNumber: parsed.volumeStart,
+      volumeEndNumber: parsed.volumeEnd,
+      coverURL: '',
+      synopsis,
+      synopsisURL: '',
+      source: sourceName
+    };
+
+    let score = 0;
+    if (normTarget) {
+      const matchesID = (dc.identifier || []).some((idVal) => {
+        const digits = idVal.replace(/\D/g, '');
+        return digits.includes(normTarget) || normalizeISBN(idVal) === normTarget;
+      });
+      if (matchesID) score += 20;
+    }
+    if (meta.authors) score += 12;
+    if (meta.publisher) score += 10;
+    if (meta.pageCount !== null) score += 6;
+    if (meta.publishedYear) score += 4;
+    if (meta.seriesName) score += 4;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMeta = meta;
+    }
+  }
+
+  return bestMeta;
+}
+
+async function lookupDublinCoreSRU(url, isbn, sourceName) {
+  try {
+    const resp = await fetchWithTimeout(url, {}, 7000);
+    if (!resp.ok) return null;
+    const xml = await resp.text();
+    return parseDublinCoreSRU(xml, isbn, sourceName);
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBnF(isbn) {
+  const url = `https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&query=bib.isbn%20all%20%22${encodeURIComponent(isbn)}%22&recordSchema=dublincore&maximumRecords=5`;
+  return lookupDublinCoreSRU(url, isbn, 'BnF (FR)');
+}
+
+async function lookupKBNL(isbn) {
+  const url = `https://jsru.kb.nl/sru/sru?x-collection=GGC&version=1.2&operation=searchRetrieve&query=dc.identifier%3D${encodeURIComponent(isbn)}&maximumRecords=5`;
+  return lookupDublinCoreSRU(url, isbn, 'KB (NL)');
+}
+
+function parseOpenBD(json, isbn = '') {
+  if (!Array.isArray(json)) return null;
+  const entry = json.find((item) => item && typeof item === 'object' && item.summary);
+  if (!entry || !entry.summary) return null;
+
+  const s = entry.summary;
+  const title = String(s.title || '').trim();
+  if (!title) return null;
+
+  let authors = String(s.author || '').trim();
+  if (authors && !authors.includes(', ') && authors.includes(',')) {
+    authors = authors
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => t.replace(/,/g, ' ').trim())
+      .join(', ');
+  }
+
+  const publisher = String(s.publisher || '').trim();
+  const pubdigits = String(s.pubdate || '').replace(/\D/g, '');
+  const publishedYear = pubdigits.length >= 4 ? pubdigits.slice(0, 4) : '';
+  const coverURL = String(s.cover || '').trim().replace(/^http:\/\//, 'https://');
+  const seriesField = String(s.series || '').trim();
+  const volumeField = String(s.volume || '').trim();
+
+  let synopsis = '';
+  let pageCount = null;
+  let cCodeIsManga = false;
+
+  const onix = entry.onix;
+  if (onix && typeof onix === 'object') {
+    const texts = onix.CollateralDetail?.TextContent;
+    if (Array.isArray(texts)) {
+      for (const tc of texts) {
+        const cleaned = cleanSynopsisHTML(tc?.Text || '');
+        if (cleaned.length > synopsis.length) synopsis = cleaned;
+      }
+    }
+    const extents = onix.DescriptiveDetail?.Extent;
+    if (Array.isArray(extents)) {
+      for (const ext of extents) {
+        if (String(ext?.ExtentType || '') === '11') {
+          const val = Number(String(ext?.ExtentValue || '').replace(/\D/g, ''));
+          if (val >= 10 && val <= 5000) pageCount = val;
+        }
+      }
+    }
+    const subjs = onix.DescriptiveDetail?.Subject;
+    if (Array.isArray(subjs)) {
+      for (const subj of subjs) {
+        const code = String(subj?.SubjectCode || '');
+        if (code.endsWith('79') || code.startsWith('9979') || code.startsWith('0979')) {
+          cCodeIsManga = true;
+        }
+      }
+    }
+  }
+
+  const parsed = parseVolume({
+    title,
+    subtitle: '',
+    explicitSeries: null,
+    explicitVolume: volumeField || null
+  });
+  const finalSeries = parsed.seriesName || seriesField;
+  const mangaMarkers = ['コミックス', 'コミック', 'ジャンプ', 'マガジン', 'サンデー', 'マンガ', '漫画'];
+  const subjects = [];
+  if (seriesField) subjects.push(seriesField);
+  if (cCodeIsManga || mangaMarkers.some((m) => seriesField.includes(m) || title.includes(m))) {
+    subjects.push('manga');
+  }
+
+  return {
+    isbn: normalizeISBN(isbn) || isbn,
+    title,
+    originalTitle: '',
+    subtitle: '',
+    authors,
+    publisher,
+    publishedYear,
+    language: 'Japanisch',
+    pageCount,
+    bookType: classifyBook({ title, publisher, subjects }),
+    seriesName: finalSeries,
+    volumeNumber: parsed.volumeStart,
+    volumeEndNumber: parsed.volumeEnd,
+    coverURL,
+    synopsis,
+    synopsisURL: '',
+    source: 'openBD (JP)'
+  };
+}
+
+async function lookupOpenBD(isbn) {
+  try {
+    const resp = await fetchWithTimeout(`https://api.openbd.jp/v1/get?isbn=${encodeURIComponent(isbn)}`, {}, 7000);
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return parseOpenBD(json, isbn);
+  } catch {
+    return null;
+  }
+}
+
+function parseLibrisSE(json, isbn = '') {
+  const first = json?.xsearch?.list?.[0];
+  if (!first || !first.title) return null;
+  const title = stripTrailingResponsibility(first.title);
+  if (!title) return null;
+
+  const creatorArr = Array.isArray(first.creator)
+    ? first.creator
+    : first.creator
+      ? [first.creator]
+      : [];
+  const authors = creatorArr.map(cleanExternalAuthor).filter(Boolean).join(', ');
+  const publisher = cleanExternalPublisher(first.publisher || '');
+  const publishedYear = extractFourDigitYear(first.date || '');
+  const language = mapLanguageCode(first.language || '') || 'Schwedisch';
+  const parsed = parseVolume({ title });
+
+  return {
+    isbn: normalizeISBN(isbn) || isbn,
+    title,
+    originalTitle: '',
+    subtitle: '',
+    authors,
+    publisher,
+    publishedYear,
+    language,
+    pageCount: null,
+    bookType: classifyBook({ title, publisher }),
+    seriesName: parsed.seriesName,
+    volumeNumber: parsed.volumeStart,
+    volumeEndNumber: parsed.volumeEnd,
+    coverURL: '',
+    synopsis: '',
+    synopsisURL: '',
+    source: 'Libris (SE)'
+  };
+}
+
+async function lookupLibrisSE(isbn) {
+  try {
+    const resp = await fetchWithTimeout(`https://libris.kb.se/xsearch?query=ISBN:${encodeURIComponent(isbn)}&format=json`, {}, 7000);
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return parseLibrisSE(json, isbn);
+  } catch {
+    return null;
+  }
+}
+
+function parseBNPoland(json, isbn = '') {
+  const first = json?.bibs?.[0];
+  if (!first || !first.title) return null;
+  const title = stripTrailingResponsibility(first.title);
+  if (!title) return null;
+
+  let rawAuthor = String(first.author || '').trim();
+  const parenMatch = rawAuthor.match(/^(.+?)\s*\(\d{4}\s*[-–].*$/);
+  if (parenMatch) rawAuthor = parenMatch[1];
+  const authors = cleanExternalAuthor(rawAuthor);
+
+  const pubTokens = String(first.publisher || '')
+    .replace(/[\s.,:;]+$/g, '')
+    .split(/\s+/)
+    .map((t) => t.replace(/[.,:;]+$/g, '').trim())
+    .filter(Boolean);
+  const seenPub = new Set();
+  const uniquePub = [];
+  for (const t of pubTokens) {
+    const k = t.toLowerCase();
+    if (!seenPub.has(k)) {
+      seenPub.add(k);
+      uniquePub.push(t);
+    }
+  }
+  const publisher = uniquePub.join(' ');
+
+  const publishedYear = extractFourDigitYear(first.publicationYear || '');
+  const language = mapLanguageCode(first.language || '') || 'Polnisch';
+  const subjects = [first.genre, first.subject, first.formOfWork].filter(Boolean);
+  const parsed = parseVolume({ title });
+
+  return {
+    isbn: normalizeISBN(isbn) || isbn,
+    title,
+    originalTitle: '',
+    subtitle: '',
+    authors,
+    publisher,
+    publishedYear,
+    language,
+    pageCount: null,
+    bookType: classifyBook({ title, publisher, subjects }),
+    seriesName: parsed.seriesName,
+    volumeNumber: parsed.volumeStart,
+    volumeEndNumber: parsed.volumeEnd,
+    coverURL: '',
+    synopsis: '',
+    synopsisURL: '',
+    source: 'BN (PL)'
+  };
+}
+
+async function lookupBNPL(isbn) {
+  try {
+    const resp = await fetchWithTimeout(`https://data.bn.org.pl/api/institutions/bibs.json?isbnIssn=${encodeURIComponent(isbn)}`, {}, 7000);
+    if (!resp.ok) return null;
+    const json = await resp.json();
+    return parseBNPoland(json, isbn);
+  } catch {
+    return null;
+  }
 }
 
 async function lookupGoogleBooks(isbn) {
@@ -551,6 +1088,11 @@ async function fetchSynopsis({ isbn = '', title = '', author = '', language = ''
   }
 
   if (isbn) {
+    const oevkMeta = await lookupOEVK(isbn);
+    if (oevkMeta && oevkMeta.synopsis && oevkMeta.synopsis.length >= 30) {
+      return oevkMeta.synopsis;
+    }
+
     try {
       const country = language.toLowerCase().includes('engl') ? 'us' : 'de';
       const resp = await fetchWithTimeout(`https://itunes.apple.com/lookup?isbn=${encodeURIComponent(isbn)}&country=${country}`, {}, 7000);
@@ -604,16 +1146,45 @@ async function downloadImageBuffer(url) {
   }
 }
 
+async function fetchFromSource(source, isbn) {
+  switch (source) {
+    case 'dnb': return lookupDNB(isbn);
+    case 'oevk': return lookupOEVK(isbn);
+    case 'helveticat': return lookupHelveticat(isbn);
+    case 'swisscovery': return lookupSwisscovery(isbn);
+    case 'k10plus': return lookupK10plus(isbn);
+    case 'hbz': return lookupHBZ(isbn);
+    case 'oenb': return lookupOENB(isbn);
+    case 'bnf': return lookupBnF(isbn);
+    case 'loc': return lookupLoC(isbn);
+    case 'openbd': return lookupOpenBD(isbn);
+    case 'kbNL': return lookupKBNL(isbn);
+    case 'librisSE': return lookupLibrisSE(isbn);
+    case 'bibsysNO': return lookupBibsysNO(isbn);
+    case 'bnPL': return lookupBNPL(isbn);
+    case 'googleBooks': return lookupGoogleBooks(isbn);
+    case 'openLibrary': return lookupOpenLibrary(isbn);
+    default: return null;
+  }
+}
+
 async function lookupByISBN(rawIsbn) {
   const isbn = normalizeISBN(rawIsbn);
   if (!isbn) return null;
 
-  let found = await lookupDNB(isbn);
-  if (!found) found = await lookupHelveticat(isbn);
-  if (!found) found = await lookupK10plus(isbn);
-  if (!found) found = await lookupOENB(isbn);
-  if (!found) found = await lookupGoogleBooks(isbn);
-  if (!found) found = await lookupOpenLibrary(isbn);
+  const { region } = detectISBNRegion(isbn);
+  const waves = catalogWavesForRegion(region);
+  let found = null;
+
+  for (const wave of waves) {
+    if (wave.length === 1) {
+      found = await fetchFromSource(wave[0], isbn);
+    } else {
+      const results = await Promise.all(wave.map((src) => fetchFromSource(src, isbn)));
+      found = results.find((r) => r !== null) || null;
+    }
+    if (found) break;
+  }
   if (!found) return null;
 
   if (!found.seriesName) {
@@ -1035,6 +1606,14 @@ function buildFallbackSearchQuery({ seriesName, volumeNumber, author = '', bookT
 module.exports = {
   parseMarcXMLRecords,
   extractDnbRecordMetadata,
+  selectBestMarcRecord,
+  detectISBNRegion,
+  catalogWavesForRegion,
+  mapLanguageCode,
+  parseDublinCoreSRU,
+  parseOpenBD,
+  parseLibrisSE,
+  parseBNPoland,
   extractPrintCandidates,
   selectBestISBN,
   cleanSynopsisHTML,

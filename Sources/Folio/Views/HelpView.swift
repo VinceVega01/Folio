@@ -380,7 +380,7 @@ struct HelpView: View {
                     icon: "square.stack.3d.up",
                     tint: .purple
                 ) {
-                    bullet("Folio liest Reihe und Bandnummer automatisch aus DNB, Google Books, Open Library, Apple Books, Wikidata und AniList — komplett kostenlos und ohne Account.")
+                    bullet("Folio erkennt die ISBN-Region automatisch und fragt passende DACH- & internationale Kataloge ab (DNB, ÖVK, Helveticat/Swisscovery, K10plus, HBZ, ÖNB, BnF, Library of Congress, openBD, KB NL, Libris, Bibsys, BN PL, Google Books & Open Library) sowie Wikidata und AniList — komplett kostenlos und ohne Account.")
                     bullet("Lücken dazwischen (z. B. fehlender Band 3) und offene Folgebände werden automatisch markiert und als Einkaufsliste bereitgestellt.")
                     bullet("Sammelbände („Band 1 bis 3“) kannst du in den Buchdetails eintragen; über das „…“-Menü einer Reihe lassen sich Gesamtbände setzen oder Reihen zusammenführen.")
                 }

@@ -58,7 +58,7 @@ extension LibraryViewModel {
         showBanner(ScanBanner(
             kind: .loading,
             title: "Barcode erkannt: \(ISBNUtils.formatted(isbn))",
-            subtitle: "Suche Buchdaten bei DNB / Google Books / Open Library …",
+            subtitle: "Suche Buchdaten (DACH & internationale Kataloge) …",
             bookID: placeholder.id
         ))
 

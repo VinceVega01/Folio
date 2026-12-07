@@ -1356,4 +1356,317 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(res?.bookType, .manga)
         XCTAssertEqual(res?.source, "K10plus")
     }
+
+    func testParenthesizedAndColonVolumeParsing() {
+        let p1 = VolumeParser.parse(title: "Horimiya (14)")
+        XCTAssertEqual(p1.seriesName, "Horimiya")
+        XCTAssertEqual(p1.volumeStart, 14.0)
+        XCTAssertNil(p1.volumeEnd)
+
+        let p2 = VolumeParser.parse(title: "Naruto (1-3)")
+        XCTAssertEqual(p2.seriesName, "Naruto")
+        XCTAssertEqual(p2.volumeStart, 1.0)
+        XCTAssertEqual(p2.volumeEnd, 3.0)
+
+        let p3 = VolumeParser.parse(title: "We Never Learn: 01")
+        XCTAssertEqual(p3.seriesName, "We Never Learn")
+        XCTAssertEqual(p3.volumeStart, 1.0)
+
+        let p4 = VolumeParser.parse(title: "Der Stein der Weisen (Harry Potter 1)")
+        XCTAssertEqual(p4.seriesName, "Harry Potter")
+        XCTAssertEqual(p4.volumeStart, 1.0)
+
+        let p5 = VolumeParser.parse(title: "1984")
+        XCTAssertEqual(p5.seriesName, "")
+        XCTAssertNil(p5.volumeStart)
+    }
+
+    func testOEVKMultiRecordScoringAndGarbage490Filter() {
+        let oevkXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+          <zs:numberOfRecords>3</zs:numberOfRecords>
+          <zs:records>
+            <zs:record><zs:recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim">
+                <datafield tag="020" ind1=" " ind2=" ">
+                  <subfield code="a">9783770457267</subfield>
+                </datafield>
+                <datafield tag="245" ind1="0" ind2="0">
+                  <subfield code="a">Horimiya</subfield>
+                  <subfield code="b">Hori und Miyamura</subfield>
+                  <subfield code="n">14.</subfield>
+                  <subfield code="p">14.</subfield>
+                </datafield>
+                <datafield tag="264" ind1=" " ind2="1">
+                  <subfield code="c">2021</subfield>
+                </datafield>
+                <datafield tag="300" ind1=" " ind2=" ">
+                  <subfield code="a">172 Seiten</subfield>
+                </datafield>
+              </record>
+            </zs:recordData></zs:record>
+            <zs:record><zs:recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim">
+                <datafield tag="020" ind1=" " ind2=" ">
+                  <subfield code="a">9783770457267</subfield>
+                </datafield>
+                <datafield tag="100" ind1="1" ind2=" ">
+                  <subfield code="a">HERO</subfield>
+                  <subfield code="4">aut</subfield>
+                </datafield>
+                <datafield tag="245" ind1="1" ind2="0">
+                  <subfield code="a">Horimiya (14)</subfield>
+                </datafield>
+                <datafield tag="264" ind1=" " ind2="1">
+                  <subfield code="a">Berlin</subfield>
+                  <subfield code="b">Egmont Manga</subfield>
+                  <subfield code="c">2020</subfield>
+                </datafield>
+                <datafield tag="300" ind1=" " ind2=" ">
+                  <subfield code="a">circa 178 ungezählte Seiten</subfield>
+                </datafield>
+                <datafield tag="490" ind1="0" ind2=" ">
+                  <subfield code="a">OCLC.OPEN.SL.DomainLayer.Catalogue.SeriesInfo</subfield>
+                </datafield>
+                <datafield tag="520" ind1=" " ind2=" ">
+                  <subfield code="a">Kyoko ist in der Schule allen bekannt als klug, hübsch und beliebt.</subfield>
+                </datafield>
+                <datafield tag="650" ind1=" " ind2=" ">
+                  <subfield code="a">Manga</subfield>
+                </datafield>
+                <datafield tag="700" ind1="1" ind2=" ">
+                  <subfield code="a">Hagiwara, Daisuke</subfield>
+                  <subfield code="4">oth</subfield>
+                </datafield>
+              </record>
+            </zs:recordData></zs:record>
+            <zs:record><zs:recordData>
+              <record xmlns="http://www.loc.gov/MARC21/slim">
+                <datafield tag="020" ind1=" " ind2=" ">
+                  <subfield code="a">9783770457267</subfield>
+                </datafield>
+                <datafield tag="245" ind1="0" ind2="0">
+                  <subfield code="a">Horimiya</subfield>
+                  <subfield code="n">14</subfield>
+                  <subfield code="p">14</subfield>
+                </datafield>
+                <datafield tag="264" ind1=" " ind2="1">
+                  <subfield code="b">Egmont</subfield>
+                  <subfield code="c">2020</subfield>
+                </datafield>
+              </record>
+            </zs:recordData></zs:record>
+          </zs:records>
+        </zs:searchRetrieveResponse>
+        """
+        let res = DNBParser.parse(xmlData: Data(oevkXML.utf8), isbn: "9783770457267", sourceName: "ÖVK (ÖB)")
+        XCTAssertNotNil(res)
+        XCTAssertEqual(res?.title, "Horimiya (14)")
+        XCTAssertEqual(res?.authors, "HERO")
+        XCTAssertEqual(res?.publisher, "Egmont Manga")
+        XCTAssertEqual(res?.publishedYear, "2020")
+        XCTAssertEqual(res?.pageCount, 178)
+        XCTAssertEqual(res?.seriesName, "Horimiya")
+        XCTAssertEqual(res?.volumeNumber, 14.0)
+        XCTAssertEqual(res?.bookType, .manga)
+        XCTAssertFalse(res?.synopsis.isEmpty ?? true)
+        XCTAssertEqual(res?.source, "ÖVK (ÖB)")
+    }
+
+    func testISBNRegionDetectionAndRoutingWaves() {
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9783770457267"), .dach)
+        XCTAssertEqual(ISBNRegion.dach.catalogWaves.first, [.dnb])
+        XCTAssertEqual(ISBNRegion.dach.catalogWaves[1], [.oevk])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9782889512706"), .francophone)
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9791032305690"), .francophone)
+        XCTAssertTrue(ISBNRegion.francophone.catalogWaves[2].contains(.bnf))
+        XCTAssertTrue(ISBNRegion.francophone.catalogWaves[2].contains(.helveticat))
+        XCTAssertTrue(ISBNRegion.francophone.catalogWaves[2].contains(.swisscovery))
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9780545010221"), .english)
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9781421582696"), .english)
+        XCTAssertEqual(ISBNRegion.english.catalogWaves.first, [.loc, .openLibrary])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9784088820200"), .japan)
+        XCTAssertEqual(ISBNRegion.japan.catalogWaves.first, [.openbd])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9789061697008"), .netherlands)
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9789400401235"), .netherlands)
+        XCTAssertEqual(ISBNRegion.netherlands.catalogWaves.first, [.kbNL])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9789113084909"), .sweden)
+        XCTAssertEqual(ISBNRegion.sweden.catalogWaves.first, [.librisSE])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9788202564124"), .norway)
+        XCTAssertEqual(ISBNRegion.norway.catalogWaves.first, [.bibsysNO])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9788375780635"), .poland)
+        XCTAssertEqual(ISBNRegion.poland.catalogWaves.first, [.bnPL])
+
+        XCTAssertEqual(ISBNRegion.detect(isbn: "9788804668237"), .international)
+    }
+
+    func testMARC008LanguageFallbackForEnglishLoCRecord() {
+        let locXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+          <zs:records><zs:record><zs:recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim">
+              <controlfield tag="008">070607s2007    nyu    d      000 1 eng  </controlfield>
+              <datafield tag="020"><subfield code="a">9780545010221</subfield></datafield>
+              <datafield tag="100"><subfield code="a">Rowling, J. K.</subfield></datafield>
+              <datafield tag="245"><subfield code="a">Harry Potter and the Deathly Hallows /</subfield></datafield>
+              <datafield tag="260"><subfield code="b">Arthur A. Levine Books,</subfield><subfield code="c">2007.</subfield></datafield>
+              <datafield tag="300"><subfield code="a">759 p.</subfield></datafield>
+              <datafield tag="520"><subfield code="a">Burdened with the dark, dangerous, and seemingly impossible task of locating and destroying Voldemort's remaining Horcruxes.</subfield></datafield>
+            </record>
+          </zs:recordData></zs:record></zs:records>
+        </zs:searchRetrieveResponse>
+        """
+        let res = DNBParser.parse(xmlData: Data(locXML.utf8), isbn: "9780545010221", sourceName: "Library of Congress (US)")
+        XCTAssertNotNil(res)
+        XCTAssertEqual(res?.language, "Englisch")
+        XCTAssertEqual(res?.title, "Harry Potter and the Deathly Hallows")
+        XCTAssertEqual(res?.authors, "J. K. Rowling")
+        XCTAssertEqual(res?.publishedYear, "2007")
+        XCTAssertEqual(res?.pageCount, 759)
+    }
+
+    func testInternationalCatalogParsers() {
+        // 1. BnF Dublin Core SRU
+        let bnfXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/">
+          <srw:records><srw:record><srw:recordData>
+            <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:title>Le petit prince / Antoine de Saint-Exupéry ; avec des aquarelles de l'auteur</dc:title>
+              <dc:creator>Saint-Exupéry, Antoine de (1900-1944). Auteur du texte</dc:creator>
+              <dc:publisher>Gallimard (Paris)</dc:publisher>
+              <dc:date>2007</dc:date>
+              <dc:description>Collection : Folio junior ; 100</dc:description>
+              <dc:identifier>ISBN 9782070612758</dc:identifier>
+              <dc:description>Code à barres commercial : EAN 9782070612758</dc:description>
+              <dc:format>1 vol. (113 p.) : ill.</dc:format>
+              <dc:language>fre</dc:language>
+            </oai_dc:dc>
+          </srw:recordData></srw:record></srw:records>
+        </srw:searchRetrieveResponse>
+        """
+        let bnf = DublinCoreSRUParser.parse(xmlData: Data(bnfXML.utf8), isbn: "9782070612758", sourceName: "BnF (FR)")
+        XCTAssertEqual(bnf?.title, "Le petit prince")
+        XCTAssertEqual(bnf?.authors, "Antoine de Saint-Exupéry")
+        XCTAssertEqual(bnf?.publisher, "Gallimard")
+        XCTAssertEqual(bnf?.publishedYear, "2007")
+        XCTAssertEqual(bnf?.pageCount, 113)
+        XCTAssertEqual(bnf?.language, "Französisch")
+        XCTAssertEqual(bnf?.seriesName, "Folio junior")
+        XCTAssertEqual(bnf?.volumeNumber, 100.0)
+        XCTAssertEqual(bnf?.source, "BnF (FR)")
+
+        // 2. KB Netherlands direct Dublin Core SRU
+        let kbXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <srw:records><srw:record><srw:recordData>
+            <dc:creator>Rowling, J.K.</dc:creator>
+            <dc:date>Fri Jan 01 01:00:00 CET 2016</dc:date>
+            <dc:identifier>ISBN 9789061697008</dc:identifier>
+            <dc:publisher>De Harmonie</dc:publisher>
+            <dc:title>Harry Potter en de steen der wijzen</dc:title>
+          </srw:recordData></srw:record></srw:records>
+        </srw:searchRetrieveResponse>
+        """
+        let kb = DublinCoreSRUParser.parse(xmlData: Data(kbXML.utf8), isbn: "9789061697008", sourceName: "KB (NL)")
+        XCTAssertEqual(kb?.title, "Harry Potter en de steen der wijzen")
+        XCTAssertEqual(kb?.authors, "J.K. Rowling")
+        XCTAssertEqual(kb?.publisher, "De Harmonie")
+        XCTAssertEqual(kb?.publishedYear, "2016")
+        XCTAssertEqual(kb?.language, "Niederländisch")
+        XCTAssertEqual(kb?.source, "KB (NL)")
+
+        // 3. openBD Japan JSON
+        let openbdJSON = """
+        [
+          {
+            "summary": {
+              "isbn": "9784088820200",
+              "title": "ne0;lation 3",
+              "volume": "",
+              "series": "ジャンプコミックス",
+              "publisher": "集英社",
+              "pubdate": "201907",
+              "cover": "",
+              "author": "平尾,友秀 依田,瑞稀"
+            },
+            "onix": {
+              "CollateralDetail": {
+                "TextContent": [
+                  { "TextType": "04", "Text": "ネットの外の人達との戦いが今始まる。" }
+                ]
+              }
+            }
+          }
+        ]
+        """
+        let jp = ISBNLookupService.parseOpenBD(data: Data(openbdJSON.utf8), isbn: "9784088820200")
+        XCTAssertEqual(jp?.title, "ne0;lation 3")
+        XCTAssertEqual(jp?.authors, "平尾 友秀, 依田 瑞稀")
+        XCTAssertEqual(jp?.publisher, "集英社")
+        XCTAssertEqual(jp?.publishedYear, "2019")
+        XCTAssertEqual(jp?.language, "Japanisch")
+        XCTAssertEqual(jp?.bookType, .manga)
+        XCTAssertEqual(jp?.volumeNumber, 3.0)
+        XCTAssertEqual(jp?.source, "openBD (JP)")
+
+        // 4. Libris Sweden JSON
+        let librisJSON = """
+        {
+          "xsearch": {
+            "records": 1,
+            "list": [
+              {
+                "title": "Ringens brödraskap",
+                "creator": "Tolkien, J. R. R., 1892-1973, (John Ronald Reuel)",
+                "publisher": "Stockholm : Norstedts",
+                "date": "2019",
+                "language": "swe"
+              }
+            ]
+          }
+        }
+        """
+        let se = ISBNLookupService.parseLibrisSE(data: Data(librisJSON.utf8), isbn: "9789113084909")
+        XCTAssertEqual(se?.title, "Ringens brödraskap")
+        XCTAssertEqual(se?.authors, "J. R. R. Tolkien")
+        XCTAssertEqual(se?.publisher, "Norstedts")
+        XCTAssertEqual(se?.publishedYear, "2019")
+        XCTAssertEqual(se?.language, "Schwedisch")
+        XCTAssertEqual(se?.source, "Libris (SE)")
+
+        // 5. BN Poland JSON
+        let bnJSON = """
+        {
+          "bibs": [
+            {
+              "title": "Ostatnie życzenie / Wiedźmin",
+              "author": "Sapkowski, Andrzej (1948- ) SuperNowa Sapkowski, Andrzej (1948- ).",
+              "publisher": "SuperNowa SuperNOWA,",
+              "publicationYear": "2014",
+              "language": "polski",
+              "genre": "Fantasy Opowiadania i nowele"
+            }
+          ]
+        }
+        """
+        let pl = ISBNLookupService.parseBNPoland(data: Data(bnJSON.utf8), isbn: "9788375780635")
+        XCTAssertEqual(pl?.title, "Ostatnie życzenie")
+        XCTAssertEqual(pl?.authors, "Andrzej Sapkowski")
+        XCTAssertEqual(pl?.publisher, "SuperNowa")
+        XCTAssertEqual(pl?.publishedYear, "2014")
+        XCTAssertEqual(pl?.language, "Polnisch")
+        XCTAssertEqual(pl?.bookType, .fantasySciFi)
+        XCTAssertEqual(pl?.source, "BN (PL)")
+    }
 }

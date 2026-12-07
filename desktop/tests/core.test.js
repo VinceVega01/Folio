@@ -294,3 +294,171 @@ test('metadataService parses Helveticat multi-volume MARC21 without overwriting 
   assert.equal(vol2.publishedYear, '2020');
   assert.equal(vol2.pageCount, 188);
 });
+
+test('volumeParser parses parenthesized volumes and metadataService picks best ÖVK record', () => {
+  const p1 = volumeParser.parse({ title: 'Horimiya (14)' });
+  assert.equal(p1.seriesName, 'Horimiya');
+  assert.equal(p1.volumeStart, 14);
+  assert.equal(p1.volumeEnd, null);
+
+  const p2 = volumeParser.parse({ title: 'Naruto (1-3)' });
+  assert.equal(p2.seriesName, 'Naruto');
+  assert.equal(p2.volumeStart, 1);
+  assert.equal(p2.volumeEnd, 3);
+
+  const oevkXml = `
+    <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+      <zs:records>
+        <zs:record><zs:recordData>
+          <record xmlns="http://www.loc.gov/MARC21/slim">
+            <datafield tag="020"><subfield code="a">9783770457267</subfield></datafield>
+            <datafield tag="245"><subfield code="a">Horimiya</subfield><subfield code="n">14.</subfield><subfield code="p">14.</subfield></datafield>
+            <datafield tag="264"><subfield code="c">2021</subfield></datafield>
+            <datafield tag="300"><subfield code="a">172 Seiten</subfield></datafield>
+          </record>
+        </zs:recordData></zs:record>
+        <zs:record><zs:recordData>
+          <record xmlns="http://www.loc.gov/MARC21/slim">
+            <datafield tag="020"><subfield code="a">9783770457267</subfield></datafield>
+            <datafield tag="100"><subfield code="a">HERO</subfield></datafield>
+            <datafield tag="245"><subfield code="a">Horimiya (14)</subfield></datafield>
+            <datafield tag="264"><subfield code="b">Egmont Manga</subfield><subfield code="c">2020</subfield></datafield>
+            <datafield tag="300"><subfield code="a">circa 178 ungezählte Seiten</subfield></datafield>
+            <datafield tag="490"><subfield code="a">OCLC.OPEN.SL.DomainLayer.Catalogue.SeriesInfo</subfield></datafield>
+            <datafield tag="520"><subfield code="a">Kyoko ist in der Schule allen bekannt als klug, hübsch und beliebt.</subfield></datafield>
+            <datafield tag="650"><subfield code="a">Manga</subfield></datafield>
+          </record>
+        </zs:recordData></zs:record>
+        <zs:record><zs:recordData>
+          <record xmlns="http://www.loc.gov/MARC21/slim">
+            <datafield tag="020"><subfield code="a">9783770457267</subfield></datafield>
+            <datafield tag="245"><subfield code="a">Horimiya</subfield><subfield code="n">14</subfield><subfield code="p">14</subfield></datafield>
+            <datafield tag="264"><subfield code="b">Egmont</subfield><subfield code="c">2020</subfield></datafield>
+          </record>
+        </zs:recordData></zs:record>
+      </zs:records>
+    </zs:searchRetrieveResponse>
+  `;
+
+  const best = metadataService.selectBestMarcRecord(oevkXml, '9783770457267', 'ÖVK (ÖB)');
+  assert.ok(best);
+  assert.equal(best.title, 'Horimiya (14)');
+  assert.equal(best.pageCount, 178);
+  assert.equal(best.seriesName, 'Horimiya');
+  assert.equal(best.volumeNumber, 14);
+  assert.equal(best.bookType, 'manga');
+  assert.ok(best.synopsis.length > 0);
+  assert.equal(best.source, 'ÖVK (ÖB)');
+});
+
+test('metadataService detects ISBN regions, falls back to 008 language, and parses international catalogs', () => {
+  assert.equal(metadataService.detectISBNRegion('9783770457267').region, 'dach');
+  assert.equal(metadataService.detectISBNRegion('9782889512706').region, 'francophone');
+  assert.equal(metadataService.detectISBNRegion('9791032305690').region, 'francophone');
+  assert.equal(metadataService.detectISBNRegion('9780545010221').region, 'english');
+  assert.equal(metadataService.detectISBNRegion('9784088820200').region, 'japan');
+  assert.equal(metadataService.detectISBNRegion('9789061697008').region, 'netherlands');
+  assert.equal(metadataService.detectISBNRegion('9789113084909').region, 'sweden');
+  assert.equal(metadataService.detectISBNRegion('9788202564124').region, 'norway');
+  assert.equal(metadataService.detectISBNRegion('9788375780635').region, 'poland');
+  assert.equal(metadataService.detectISBNRegion('9788804668237').region, 'international');
+
+  assert.deepEqual(metadataService.catalogWavesForRegion('english')[0], ['loc', 'openLibrary']);
+  assert.deepEqual(metadataService.catalogWavesForRegion('japan')[0], ['openbd']);
+  assert.ok(metadataService.catalogWavesForRegion('francophone')[2].includes('bnf'));
+
+  // MARC21 008 language fallback
+  const locXml = `
+    <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+      <zs:records><zs:record><zs:recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <controlfield tag="008">070607s2007    nyu    d      000 1 eng  </controlfield>
+          <datafield tag="020"><subfield code="a">9780545010221</subfield></datafield>
+          <datafield tag="100"><subfield code="a">Rowling, J. K.</subfield></datafield>
+          <datafield tag="245"><subfield code="a">Harry Potter and the Deathly Hallows /</subfield></datafield>
+          <datafield tag="260"><subfield code="b">Arthur A. Levine Books,</subfield><subfield code="c">2007.</subfield></datafield>
+          <datafield tag="300"><subfield code="a">759 p.</subfield></datafield>
+        </record>
+      </zs:recordData></zs:record></zs:records>
+    </zs:searchRetrieveResponse>
+  `;
+  const locMeta = metadataService.selectBestMarcRecord(locXml, '9780545010221', 'Library of Congress (US)');
+  assert.equal(locMeta.language, 'Englisch');
+  assert.equal(locMeta.pageCount, 759);
+
+  // BnF & KB NL Dublin Core SRU
+  const bnfXml = `
+    <srw:searchRetrieveResponse xmlns:srw="http://www.loc.gov/zing/srw/">
+      <srw:records><srw:record><srw:recordData>
+        <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Le petit prince / Antoine de Saint-Exupéry</dc:title>
+          <dc:creator>Saint-Exupéry, Antoine de (1900-1944). Auteur du texte</dc:creator>
+          <dc:publisher>Gallimard (Paris)</dc:publisher>
+          <dc:date>2007</dc:date>
+          <dc:description>Collection : Folio junior ; 100</dc:description>
+          <dc:identifier>ISBN 9782070612758</dc:identifier>
+          <dc:format>1 vol. (113 p.)</dc:format>
+          <dc:language>fre</dc:language>
+        </oai_dc:dc>
+      </srw:recordData></srw:record></srw:records>
+    </srw:searchRetrieveResponse>
+  `;
+  const bnf = metadataService.parseDublinCoreSRU(bnfXml, '9782070612758', 'BnF (FR)');
+  assert.equal(bnf.title, 'Le petit prince');
+  assert.equal(bnf.authors, 'Antoine de Saint-Exupéry');
+  assert.equal(bnf.publisher, 'Gallimard');
+  assert.equal(bnf.language, 'Französisch');
+  assert.equal(bnf.seriesName, 'Folio junior');
+  assert.equal(bnf.volumeNumber, 100);
+
+  // openBD JP
+  const jp = metadataService.parseOpenBD([{
+    summary: {
+      isbn: '9784088820200',
+      title: 'ne0;lation 3',
+      volume: '',
+      series: 'ジャンプコミックス',
+      publisher: '集英社',
+      pubdate: '201907',
+      cover: '',
+      author: '平尾,友秀 依田,瑞稀'
+    }
+  }], '9784088820200');
+  assert.equal(jp.language, 'Japanisch');
+  assert.equal(jp.bookType, 'manga');
+  assert.equal(jp.publishedYear, '2019');
+  assert.equal(jp.volumeNumber, 3);
+
+  // Libris SE
+  const se = metadataService.parseLibrisSE({
+    xsearch: {
+      list: [{
+        title: 'Ringens brödraskap',
+        creator: 'Tolkien, J. R. R., 1892-1973, (John Ronald Reuel)',
+        publisher: 'Stockholm : Norstedts',
+        date: '2019',
+        language: 'swe'
+      }]
+    }
+  }, '9789113084909');
+  assert.equal(se.language, 'Schwedisch');
+  assert.equal(se.publisher, 'Norstedts');
+  assert.equal(se.authors, 'J. R. R. Tolkien');
+
+  // BN Poland
+  const pl = metadataService.parseBNPoland({
+    bibs: [{
+      title: 'Ostatnie życzenie / Wiedźmin',
+      author: 'Sapkowski, Andrzej (1948- ) SuperNowa Sapkowski, Andrzej (1948- ).',
+      publisher: 'SuperNowa SuperNOWA,',
+      publicationYear: '2014',
+      language: 'polski',
+      genre: 'Fantasy Opowiadania i nowele'
+    }]
+  }, '9788375780635');
+  assert.equal(pl.title, 'Ostatnie życzenie');
+  assert.equal(pl.authors, 'Andrzej Sapkowski');
+  assert.equal(pl.publisher, 'SuperNowa');
+  assert.equal(pl.language, 'Polnisch');
+  assert.equal(pl.bookType, 'fantasy_scifi');
+});
