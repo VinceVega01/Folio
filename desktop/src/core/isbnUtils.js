@@ -1,4 +1,4 @@
-function isValidISBN13(code) {
+function isValidEAN13(code) {
   if (!/^\d{13}$/.test(code)) return false;
   let sum = 0;
   for (let i = 0; i < 12; i++) {
@@ -7,6 +7,11 @@ function isValidISBN13(code) {
   }
   const check = (10 - (sum % 10)) % 10;
   return check === Number(code[12]);
+}
+
+function isValidISBN13(code) {
+  if (!/^(978|979)\d{10}$/.test(code)) return false;
+  return isValidEAN13(code);
 }
 
 function isValidISBN10(code) {
@@ -33,14 +38,26 @@ function isbn10To13(isbn10) {
 
 function normalize(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  const cleaned = raw
+  let trimmed = raw
     .trim()
-    .toUpperCase()
-    .replace(/[\s\-_]/g, '')
-    .replace(/^ISBN(?:-?1[03])?:?/i, '');
+    .replace(/^(?:ISBN|EAN)(?:[-\sß–—−]*1[03])?\s*:?\s*/i, '');
+  if (!trimmed) return null;
 
-  if (cleaned.length === 13 && isValidISBN13(cleaned)) {
-    return cleaned;
+  let cleaned = trimmed.toUpperCase().replace(/[^0-9X]/g, '');
+
+  // Handle ISBN-13 with 5-digit or 2-digit EAN price add-on
+  if ((cleaned.length === 18 || cleaned.length === 15) && /^(978|979)/.test(cleaned)) {
+    const prefix13 = cleaned.slice(0, 13);
+    if (isValidISBN13(prefix13)) {
+      cleaned = prefix13;
+    }
+  }
+
+  if (cleaned.length === 13 && /^\d{13}$/.test(cleaned)) {
+    if (isValidISBN13(cleaned) || isValidEAN13(cleaned)) {
+      return cleaned;
+    }
+    return null;
   }
   if (cleaned.length === 10 && isValidISBN10(cleaned)) {
     return isbn10To13(cleaned);
@@ -50,14 +67,29 @@ function normalize(raw) {
 
 function extractISBNs(text) {
   if (!text || typeof text !== 'string') return [];
-  const tokens = text.split(/[\r\n,;|\t ]+/);
+  const tokens = text.split(/[\r\n,;|\t]+/);
   const seen = new Set();
   const result = [];
+  const embeddedRegex = /(?:ISBN(?:[-\sß–—−]*1[03])?\s*:?\s*)?(?:97[89][-\sß–—−/_]?)?(?:\d[-\sß–—−/_]?){9}[\dXx]/g;
+
   for (const token of tokens) {
     const norm = normalize(token);
-    if (norm && !seen.has(norm)) {
-      seen.add(norm);
-      result.push(norm);
+    if (norm) {
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        result.push(norm);
+      }
+      continue;
+    }
+    const matches = token.match(embeddedRegex);
+    if (matches) {
+      for (const candidate of matches) {
+        const candidateNorm = normalize(candidate);
+        if (candidateNorm && !seen.has(candidateNorm)) {
+          seen.add(candidateNorm);
+          result.push(candidateNorm);
+        }
+      }
     }
   }
   return result;

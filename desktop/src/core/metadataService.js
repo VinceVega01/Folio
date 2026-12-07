@@ -133,7 +133,68 @@ function mapLanguageCode(raw) {
   return raw || '';
 }
 
-function extractDnbRecordMetadata(fields, fallbackIsbn = '') {
+function clean490Series(raw) {
+  const cleaned = cleanDnbTitle(raw);
+  const slashIdx = cleaned.indexOf(' / ');
+  return slashIdx !== -1 ? cleaned.slice(0, slashIdx).trim() : cleaned;
+}
+
+function extractVolumeFrom020Q(raw) {
+  let s = String(raw || '').trim();
+  if (s.startsWith('(') && s.endsWith(')') && s.length >= 2) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  const rejectTerms = ['eur', 'chf', 'dm', '€', '$', 'behältnis', 'schuber', 'kassette', 'set'];
+  if (rejectTerms.some((term) => lower.includes(term))) {
+    return null;
+  }
+  const m = s.match(/^(?:(?:band|bd\.?|vol\.?|volume|teil|t\.?)\s*)?(\d{1,3}(?:\s*[-–]\s*\d{1,3})?)\.?$/i);
+  if (!m) return null;
+  return m[1].replace(/–/g, '-').replace(/\s+/g, '');
+}
+
+function extractVolumeForISBN(fallbackIsbn, fields) {
+  const normTarget = normalizeISBN(fallbackIsbn);
+  if (!normTarget) return null;
+  for (const f of fields) {
+    if (f.tag !== '020') continue;
+    const matchesISBN = f.subfields
+      .filter((s) => s.code === 'a' && s.value)
+      .some((s) => normalizeISBN(s.value.split(/\s+/)[0]) === normTarget);
+    if (!matchesISBN) continue;
+    for (const sf of f.subfields) {
+      if (sf.code !== 'q' || !sf.value) continue;
+      const vol = extractVolumeFrom020Q(sf.value);
+      if (vol) return vol;
+    }
+  }
+  return null;
+}
+
+function extractPerVolume505Info(volumeNumber, fields) {
+  const lineRegex = new RegExp(`^(?:(?:band|bd\\.?)\\s*)?${volumeNumber}\\s*:\\s*(.+)$`, 'i');
+  for (const f of fields) {
+    if (f.tag !== '505') continue;
+    for (const sf of f.subfields) {
+      if (sf.code !== 'a' || !sf.value) continue;
+      const m = sf.value.trim().match(lineRegex);
+      if (!m) continue;
+      const rest = m[1].replace(/[\[\]]/g, '');
+      const yearMatch = rest.match(/(19\d{2}|20\d{2})/);
+      const pageMatch = rest.match(/(\d{2,4})\s*(?:Seiten|S\.|pages|p\.)/i);
+      const pages = pageMatch ? Number(pageMatch[1]) : null;
+      return {
+        year: yearMatch ? yearMatch[1] : null,
+        pageCount: pages && pages >= 10 && pages <= 5000 ? pages : null
+      };
+    }
+  }
+  return { year: null, pageCount: null };
+}
+
+function extractDnbRecordMetadata(fields, fallbackIsbn = '', sourceName = 'DNB') {
   const rawTitle = cleanDnbTitle(getSubfield(fields, '245', 'a'));
   if (!rawTitle) return null;
 
@@ -147,13 +208,13 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '') {
   const authors = [authorMain, ...otherAuthors].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
 
   const publisher = cleanDnbTitle(getSubfield(fields, '264', 'b') || getSubfield(fields, '260', 'b'));
-  const rawYear = getSubfield(fields, '264', 'c') || getSubfield(fields, '260', 'c');
+  const rawYear = (getSubfield(fields, '264', 'c') || getSubfield(fields, '260', 'c')).replace(/[\[\]]/g, '');
   const yearMatch = rawYear.match(/(19\d{2}|20\d{2})/);
-  const publishedYear = yearMatch ? yearMatch[1] : '';
+  let publishedYear = yearMatch ? yearMatch[1] : '';
 
   const extent = getSubfield(fields, '300', 'a');
   const pageMatch = extent.match(/(\d{2,5})\s*(?:Seiten|S\.|pages|p\.)/i);
-  const pageCount = pageMatch ? Number(pageMatch[1]) : null;
+  let pageCount = pageMatch ? Number(pageMatch[1]) : null;
 
   const langCode = getSubfield(fields, '041', 'a') || (fields.find((f) => f.tag === '008')?.value || '').slice(35, 38);
   const language = mapLanguageCode(langCode);
@@ -166,15 +227,56 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '') {
     ...getAllSubfields(fields, '655', 'a')
   ];
 
-  const series490 = cleanDnbTitle(getSubfield(fields, '490', 'a'));
-  const vol490 = getSubfield(fields, '490', 'v');
-  const series830 = cleanDnbTitle(getSubfield(fields, '830', 'a'));
-  const vol830 = getSubfield(fields, '830', 'v');
-  const series800 = cleanDnbTitle(getSubfield(fields, '800', 't'));
-  const vol800 = getSubfield(fields, '800', 'v');
+  const volumeFrom020 = extractVolumeForISBN(fallbackIsbn, fields);
 
-  const explicitSeries = series490 || series830 || series800 || (partNumber ? rawTitle : '');
-  const explicitVol = vol490 || vol830 || vol800 || partNumber || '';
+  // Prefer series fields with explicit $v before falling back to volume-less 490/830/800
+  const getSeriesPair = (tag, titleCode) => {
+    const matching = fields.filter((f) => f.tag === tag);
+    const withV = matching.find((f) => f.subfields.some((s) => s.code === 'v' && cleanDnbTitle(s.value)));
+    const chosen = withV || matching[0];
+    if (!chosen) return { name: '', vol: '' };
+    const rawName = chosen.subfields.find((s) => s.code === titleCode)?.value || '';
+    const rawVol = chosen.subfields.find((s) => s.code === 'v')?.value || '';
+    return {
+      name: tag === '490' ? clean490Series(rawName) : cleanDnbTitle(rawName),
+      vol: cleanDnbTitle(rawVol)
+    };
+  };
+
+  const s830 = getSeriesPair('830', 'a');
+  const s490 = getSeriesPair('490', 'a');
+  const s800 = getSeriesPair('800', 't');
+
+  let explicitSeries = '';
+  let explicitVol = '';
+  if (partNumber) {
+    explicitSeries = rawTitle;
+    explicitVol = partNumber;
+  } else if (volumeFrom020) {
+    explicitSeries = rawTitle;
+    explicitVol = volumeFrom020;
+  } else if (s830.name && s830.vol) {
+    explicitSeries = s830.name;
+    explicitVol = s830.vol;
+  } else if (s490.name && s490.vol) {
+    explicitSeries = s490.name;
+    explicitVol = s490.vol;
+  } else if (s800.name && s800.vol) {
+    explicitSeries = s800.name;
+    explicitVol = s800.vol;
+  } else {
+    explicitSeries = s490.name || s830.name || s800.name || '';
+    explicitVol = s490.vol || s830.vol || s800.vol || '';
+  }
+
+  if (volumeFrom020) {
+    const volLead = volumeFrom020.match(/^\d+/);
+    if (volLead) {
+      const perVol = extractPerVolume505Info(Number(volLead[0]), fields);
+      if (perVol.year) publishedYear = perVol.year;
+      if (pageCount === null && perVol.pageCount !== null) pageCount = perVol.pageCount;
+    }
+  }
 
   const fullTitle = [rawTitle, partNumber, partTitle].filter(Boolean).join(' ');
   const parsed = parseVolume({
@@ -197,11 +299,13 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '') {
   }
 
   let isbn = fallbackIsbn;
-  for (const rawIsbn of getAllSubfields(fields, '020', 'a')) {
-    const norm = normalizeISBN(rawIsbn.split(/\s+/)[0]);
-    if (norm) {
-      isbn = norm;
-      break;
+  if (!isbn) {
+    for (const rawIsbn of getAllSubfields(fields, '020', 'a')) {
+      const norm = normalizeISBN(rawIsbn.split(/\s+/)[0]);
+      if (norm) {
+        isbn = norm;
+        break;
+      }
     }
   }
 
@@ -231,7 +335,7 @@ function extractDnbRecordMetadata(fields, fallbackIsbn = '') {
     coverURL: isbn ? `https://portal.dnb.de/opac/mvb/cover?isbn=${isbn}` : '',
     synopsis: cleanSynopsisHTML(synopsis520),
     synopsisURL,
-    source: 'DNB'
+    source: sourceName
   };
 }
 
@@ -253,21 +357,40 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
   }
 }
 
-async function lookupDNB(isbn) {
+async function lookupMARCSRU(url, isbn, sourceName) {
   try {
-    const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${encodeURIComponent(isbn)}&recordSchema=MARC21-xml&maximumRecords=3`;
     const resp = await fetchWithTimeout(url);
     if (!resp.ok) return null;
     const xml = await resp.text();
     const records = parseMarcXMLRecords(xml);
     for (const fields of records) {
-      const meta = extractDnbRecordMetadata(fields, isbn);
+      const meta = extractDnbRecordMetadata(fields, isbn, sourceName);
       if (meta) return meta;
     }
     return null;
   } catch {
     return null;
   }
+}
+
+async function lookupDNB(isbn) {
+  const url = `https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D${encodeURIComponent(isbn)}&recordSchema=MARC21-xml&maximumRecords=3`;
+  return lookupMARCSRU(url, isbn, 'DNB');
+}
+
+async function lookupHelveticat(isbn) {
+  const url = `https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=3`;
+  return lookupMARCSRU(url, isbn, 'Helveticat (CH)');
+}
+
+async function lookupK10plus(isbn) {
+  const url = `https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D${encodeURIComponent(isbn)}&maximumRecords=3&recordSchema=marcxml`;
+  return lookupMARCSRU(url, isbn, 'K10plus');
+}
+
+async function lookupOENB(isbn) {
+  const url = `https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D${encodeURIComponent(isbn)}&maximumRecords=3`;
+  return lookupMARCSRU(url, isbn, 'ÖNB (AT)');
 }
 
 async function lookupGoogleBooks(isbn) {
@@ -486,6 +609,9 @@ async function lookupByISBN(rawIsbn) {
   if (!isbn) return null;
 
   let found = await lookupDNB(isbn);
+  if (!found) found = await lookupHelveticat(isbn);
+  if (!found) found = await lookupK10plus(isbn);
+  if (!found) found = await lookupOENB(isbn);
   if (!found) found = await lookupGoogleBooks(isbn);
   if (!found) found = await lookupOpenLibrary(isbn);
   if (!found) return null;

@@ -3,16 +3,24 @@ import Foundation
 public enum ISBNUtils {
     /// Normalizes a raw barcode scan or user input to a clean ISBN-13 (when possible) or ISBN-10/EAN.
     /// Handles:
-    /// - Hyphens, spaces, German HID scanner quirks (`ß` when scanner sends US `-`)
+    /// - Leading `ISBN` / `EAN` / `ISBN-13:` / `ISBN-10:` prefixes
+    /// - Hyphens, Unicode dashes, spaces, slashes, German HID scanner quirks (`ß` when scanner sends US `-`)
     /// - 18-digit Bookland EAN + 5-digit price add-on (strips trailing 5 digits)
     /// - 15-digit EAN + 2-digit add-on
     /// - ISBN-10 to ISBN-13 conversion
     public static func normalize(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        // Keep only digits and X/x (strip hyphens, spaces, ß, etc.)
-        var cleaned = trimmed.uppercased().filter { $0.isNumber || $0 == "X" }
+        // Strip leading ISBN/EAN prefixes (including -10 / -13) so digits "10"/"13" aren't kept
+        trimmed = trimmed.replacingOccurrences(
+            of: #"^(?:ISBN|EAN)(?:[-\sß–—−]*1[03])?\s*:?\s*"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+
+        // Keep only ASCII digits and X/x (strip hyphens, spaces, ß, Unicode dashes, etc.)
+        var cleaned = trimmed.uppercased().filter { ($0.isASCII && $0.isNumber) || $0 == "X" }
 
         // Handle ISBN-13 with 5-digit or 2-digit EAN price add-on
         if cleaned.count == 18 && (cleaned.hasPrefix("978") || cleaned.hasPrefix("979")) {
@@ -59,7 +67,7 @@ public enum ISBNUtils {
                 continue
             }
             // Regex fallback for embedded ISBNs inside longer text
-            let pattern = #"(?:97[89][-\sß]?)?(?:\d[-\sß]?){9}[\dXx]"#
+            let pattern = #"(?:ISBN(?:[-\sß–—−]*1[03])?\s*:?\s*)?(?:97[89][-\sß–—−/_]?)?(?:\d[-\sß–—−/_]?){9}[\dXx]"#
             if let regex = try? NSRegularExpression(pattern: pattern) {
                 let ns = token as NSString
                 let matches = regex.matches(in: token, range: NSRange(location: 0, length: ns.length))

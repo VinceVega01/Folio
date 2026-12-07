@@ -257,7 +257,8 @@ struct ScannerHIDInterceptor: NSViewRepresentable {
 
             // Return / Enter finishes a barcode burst
             if event.keyCode == 36 || event.keyCode == 76 {
-                if buffer.count >= 10 && delta < 0.25 {
+                let digitCount = buffer.filter { ($0.isASCII && $0.isNumber) || $0 == "x" || $0 == "X" }.count
+                if digitCount >= 10 && delta < 0.25 {
                     let scanned = buffer
                     buffer = ""
                     lastKeyTime = 0
@@ -274,10 +275,13 @@ struct ScannerHIDInterceptor: NSViewRepresentable {
                 return event
             }
 
-            // Valid barcode scan characters (digits, X, -, ß from German layout mapping)
-            let isBarcodeChar = ch.isNumber || ch == "x" || ch == "X" || ch == "-" || ch == "ß"
+            // Valid barcode scan characters (digits, X, dashes, spaces inside bursts, German layout ß, and ISBN/EAN prefix letters)
+            let hasActiveBurst = !buffer.isEmpty && delta <= 0.18
+            let isPrefixLetter = "ISBNEAisbnea".contains(ch)
+            let isSeparator = "-ß–—−/_:?".contains(ch) || (ch == " " && hasActiveBurst)
+            let isBarcodeChar = (ch.isASCII && ch.isNumber) || ch == "x" || ch == "X" || isSeparator || isPrefixLetter
             if isBarcodeChar {
-                if delta > 0.15 {
+                if delta > 0.18 {
                     buffer = ""
                 }
                 buffer.append(ch)

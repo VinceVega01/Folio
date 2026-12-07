@@ -1203,11 +1203,13 @@ window.FolioApp = (() => {
         // Global HID Scanner Burst Capture
         if (state.settings.isScannerArmed !== false) {
           const now = Date.now();
-          if (now - hidLastTime > 120) hidBuffer = '';
+          const hasActiveBurst = hidBuffer.length > 0 && (now - hidLastTime <= 180);
+          if (!hasActiveBurst) hidBuffer = '';
           hidLastTime = now;
-          if (/^[0-9Xx\-]$/.test(e.key)) {
+          const isValidChar = /^[0-9Xx\-ß–—−/_:?ISBNEAi sbnea]$/.test(e.key) && (e.key !== ' ' || hasActiveBurst);
+          if (isValidChar) {
             hidBuffer += e.key;
-          } else if (e.key === 'Enter' && hidBuffer.length >= 10) {
+          } else if (e.key === 'Enter' && hidBuffer.replace(/[^0-9Xx]/g, '').length >= 10) {
             const scanned = hidBuffer;
             hidBuffer = '';
             submitScan(scanned);

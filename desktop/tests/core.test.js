@@ -242,3 +242,55 @@ test('updater compares SemVer with -dev prereleases and picks right platform ass
   assert.equal(updater.selectAssetForPlatform(assets, 'linux').name, 'Folio-v1.7.0-Linux-x86_64-experimental.AppImage');
   assert.equal(updater.selectAssetForPlatform(assets, 'darwin').name, 'Folio-v1.7.0-macOS-arm64.zip');
 });
+
+test('isbnUtils handles HID ß quirks, ISBN prefixes, Unicode dashes, spaces, and 18-digit add-ons', () => {
+  assert.equal(isbnUtils.normalize('978ß2ß88951ß270ß6'), '9782889512706');
+  assert.equal(isbnUtils.normalize('ISBN-13: 978-2-88951-270-6'), '9782889512706');
+  assert.equal(isbnUtils.normalize('ISBN-10: 3-551-74581-1'), '9783551745811');
+  assert.equal(isbnUtils.normalize('978–2–88951–270–6'), '9782889512706');
+  assert.equal(isbnUtils.normalize('978 2 88951 270 6'), '9782889512706');
+  assert.equal(isbnUtils.normalize('978355174581100795'), '9783551745811');
+
+  const extracted = isbnUtils.extractISBNs('ISBN-13: 978-2-88951-270-6\nBuch: 978 3 551 74581 1\n978ß3ß551ß74582ß8');
+  assert.deepEqual(extracted, ['9782889512706', '9783551745811', '9783551745828']);
+});
+
+test('metadataService parses Helveticat multi-volume MARC21 without overwriting scanned ISBN', () => {
+  const helveticatXml = `
+    <searchRetrieveResponse>
+      <records><record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <datafield tag="020"><subfield code="a">9782889512706</subfield><subfield code="q">1</subfield><subfield code="q">Broschur</subfield></datafield>
+          <datafield tag="020"><subfield code="a">9782889512713</subfield><subfield code="q">2</subfield><subfield code="q">Broschur</subfield></datafield>
+          <datafield tag="041"><subfield code="a">ger</subfield><subfield code="h">jpn</subfield></datafield>
+          <datafield tag="082"><subfield code="a">741.5</subfield></datafield>
+          <datafield tag="100"><subfield code="a">Tsutsui, Taishi</subfield></datafield>
+          <datafield tag="245"><subfield code="a">We never learn</subfield></datafield>
+          <datafield tag="264"><subfield code="b">Kazé Manga</subfield><subfield code="c">[2019]-</subfield></datafield>
+          <datafield tag="490"><subfield code="a">Comedy</subfield></datafield>
+          <datafield tag="505"><subfield code="a">1: [2019]. - 187 Seiten</subfield></datafield>
+          <datafield tag="505"><subfield code="a">2: [2020]. - 188 Seiten</subfield></datafield>
+        </record>
+      </recordData></record></records>
+    </searchRetrieveResponse>
+  `;
+  const records = metadataService.parseMarcXMLRecords(helveticatXml);
+  assert.equal(records.length, 1);
+
+  const vol1 = metadataService.extractDnbRecordMetadata(records[0], '9782889512706', 'Helveticat (CH)');
+  assert.equal(vol1.isbn, '9782889512706');
+  assert.equal(vol1.title, 'We never learn');
+  assert.equal(vol1.authors, 'Taishi Tsutsui');
+  assert.equal(vol1.seriesName, 'We never learn');
+  assert.equal(vol1.volumeNumber, 1);
+  assert.equal(vol1.publishedYear, '2019');
+  assert.equal(vol1.pageCount, 187);
+  assert.equal(vol1.bookType, 'manga');
+  assert.equal(vol1.source, 'Helveticat (CH)');
+
+  const vol2 = metadataService.extractDnbRecordMetadata(records[0], '9782889512713', 'Helveticat (CH)');
+  assert.equal(vol2.isbn, '9782889512713');
+  assert.equal(vol2.volumeNumber, 2);
+  assert.equal(vol2.publishedYear, '2020');
+  assert.equal(vol2.pageCount, 188);
+});

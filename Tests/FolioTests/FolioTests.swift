@@ -1222,4 +1222,138 @@ final class FolioTests: XCTestCase {
         )
         XCTAssertEqual(best, "9783551745835")
     }
+
+    func testISBNHyphensPrefixesAndUnicodeDashes() {
+        XCTAssertEqual(ISBNUtils.normalize("ISBN-13: 978-2-88951-270-6"), "9782889512706")
+        XCTAssertEqual(ISBNUtils.normalize("ISBN-10: 3-551-74581-1"), "9783551745811")
+        XCTAssertEqual(ISBNUtils.normalize("978–2–88951–270–6"), "9782889512706")
+        XCTAssertEqual(ISBNUtils.normalize("978 2 88951 270 6"), "9782889512706")
+        XCTAssertEqual(ISBNUtils.normalize("978ß2ß88951ß270ß6"), "9782889512706")
+
+        let extracted = ISBNUtils.extractAllISBNs(from: """
+        ISBN-13: 978-2-88951-270-6
+        Buch: 978–3–551–74581–1 (Band 1)
+        978 3 551 74582 8
+        """)
+        XCTAssertEqual(extracted, ["9782889512706", "9783551745811", "9783551745828"])
+    }
+
+    func testHelveticatMultiVolumeMARC21Parser() {
+        let helveticatXML = """
+        <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+        <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+          <version>1.2</version>
+          <numberOfRecords>1</numberOfRecords>
+          <records>
+            <record>
+              <recordSchema>marcxml</recordSchema>
+              <recordPacking>xml</recordPacking>
+              <recordData>
+                <record xmlns="http://www.loc.gov/MARC21/slim">
+                  <datafield ind1=" " ind2=" " tag="020">
+                    <subfield code="a">9782889512706</subfield>
+                    <subfield code="q">1</subfield>
+                    <subfield code="q">Broschur</subfield>
+                  </datafield>
+                  <datafield ind1=" " ind2=" " tag="020">
+                    <subfield code="a">9782889512713</subfield>
+                    <subfield code="q">2</subfield>
+                    <subfield code="q">Broschur</subfield>
+                  </datafield>
+                  <datafield ind1="1" ind2=" " tag="041">
+                    <subfield code="a">ger</subfield>
+                    <subfield code="h">jpn</subfield>
+                  </datafield>
+                  <datafield ind1="7" ind2="4" tag="082">
+                    <subfield code="a">741.5</subfield>
+                  </datafield>
+                  <datafield ind1="1" ind2=" " tag="100">
+                    <subfield code="a">Tsutsui, Taishi</subfield>
+                  </datafield>
+                  <datafield ind1="1" ind2="0" tag="245">
+                    <subfield code="a">We never learn</subfield>
+                  </datafield>
+                  <datafield ind1=" " ind2="1" tag="264">
+                    <subfield code="b">Kazé Manga</subfield>
+                    <subfield code="c">[2019]-</subfield>
+                  </datafield>
+                  <datafield ind1="0" ind2=" " tag="490">
+                    <subfield code="a">Comedy</subfield>
+                  </datafield>
+                  <datafield ind1="0" ind2=" " tag="505">
+                    <subfield code="a">1: [2019]. - 187 Seiten</subfield>
+                  </datafield>
+                  <datafield ind1="0" ind2=" " tag="505">
+                    <subfield code="a">2: [2020]. - 188 Seiten</subfield>
+                  </datafield>
+                </record>
+              </recordData>
+            </record>
+          </records>
+        </searchRetrieveResponse>
+        """
+        let res1 = DNBParser.parse(xmlData: Data(helveticatXML.utf8), isbn: "9782889512706", sourceName: "Helveticat (CH)")
+        XCTAssertNotNil(res1)
+        XCTAssertEqual(res1?.title, "We never learn")
+        XCTAssertEqual(res1?.authors, "Taishi Tsutsui")
+        XCTAssertEqual(res1?.publisher, "Kazé Manga")
+        XCTAssertEqual(res1?.seriesName, "We never learn")
+        XCTAssertEqual(res1?.volumeNumber, 1.0)
+        XCTAssertEqual(res1?.publishedYear, "2019")
+        XCTAssertEqual(res1?.pageCount, 187)
+        XCTAssertEqual(res1?.bookType, .manga)
+        XCTAssertEqual(res1?.source, "Helveticat (CH)")
+
+        let res2 = DNBParser.parse(xmlData: Data(helveticatXML.utf8), isbn: "9782889512713", sourceName: "Helveticat (CH)")
+        XCTAssertEqual(res2?.volumeNumber, 2.0)
+        XCTAssertEqual(res2?.publishedYear, "2020")
+        XCTAssertEqual(res2?.pageCount, 188)
+    }
+
+    func testK10plusBracketedYearAndMultiple490() {
+        let k10plusXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/">
+          <zs:records><zs:record><zs:recordData>
+            <record xmlns="http://www.loc.gov/MARC21/slim">
+              <datafield tag="020" ind1=" " ind2=" ">
+                <subfield code="a">9783551745811</subfield>
+                <subfield code="q">Broschur : EUR 7.00</subfield>
+              </datafield>
+              <datafield tag="041" ind1=" " ind2=" ">
+                <subfield code="a">ger</subfield>
+                <subfield code="h">jpn</subfield>
+              </datafield>
+              <datafield tag="082" ind1="7" ind2="4">
+                <subfield code="a">741.5</subfield>
+              </datafield>
+              <datafield tag="100" ind1="1" ind2=" ">
+                <subfield code="a">Oda, Eiichiro</subfield>
+              </datafield>
+              <datafield tag="245" ind1="1" ind2="4">
+                <subfield code="a">Das Abenteuer beginnt</subfield>
+              </datafield>
+              <datafield tag="264" ind1=" " ind2="1">
+                <subfield code="b">Carlsen</subfield>
+                <subfield code="c">[20]23</subfield>
+              </datafield>
+              <datafield tag="490" ind1="1" ind2=" ">
+                <subfield code="a">One piece / Eiichiro Oda</subfield>
+                <subfield code="v">1</subfield>
+              </datafield>
+              <datafield tag="490" ind1="0" ind2=" ">
+                <subfield code="a">Carlsen-Manga!</subfield>
+              </datafield>
+            </record>
+          </zs:recordData></zs:record></zs:records>
+        </zs:searchRetrieveResponse>
+        """
+        let res = DNBParser.parse(xmlData: Data(k10plusXML.utf8), isbn: "9783551745811", sourceName: "K10plus")
+        XCTAssertNotNil(res)
+        XCTAssertEqual(res?.publishedYear, "2023")
+        XCTAssertEqual(res?.seriesName, "One piece")
+        XCTAssertEqual(res?.volumeNumber, 1.0)
+        XCTAssertEqual(res?.bookType, .manga)
+        XCTAssertEqual(res?.source, "K10plus")
+    }
 }

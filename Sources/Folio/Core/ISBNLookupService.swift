@@ -33,15 +33,29 @@ public final class ISBNLookupService {
         self.session = URLSession(configuration: config)
     }
 
-    /// Runs a multi-source cascade optimized for German + international books & mangas:
+    /// Runs a multi-source cascade optimized for DACH + international books & mangas:
     /// 1. Deutsche Nationalbibliothek (DNB SRU MARC21-xml)
-    /// 2. Google Books API
-    /// 3. Open Library API
+    /// 2. Schweizerische Nationalbibliothek Helveticat (SRU MARC21-xml, e.g. KAZÉ/Swiss ISBNs)
+    /// 3. K10plus Verbundkatalog (SRU MARC21-xml)
+    /// 4. Österreichische Nationalbibliothek (ÖNB SRU MARC21-xml)
+    /// 5. Google Books API
+    /// 6. Open Library API
     /// Plus automatic cover download (DNB MVB -> Google -> Open Library).
     public func lookup(isbn: String) async -> BookMetadataResult? {
         var result: BookMetadataResult? = await lookupDNB(isbn: isbn)
 
-        // If DNB didn't find the book, try Google Books then Open Library
+        // DACH catalog fallbacks (Swiss / German-regional / Austrian) before international APIs
+        if result == nil {
+            result = await lookupHelveticat(isbn: isbn)
+        }
+        if result == nil {
+            result = await lookupK10plus(isbn: isbn)
+        }
+        if result == nil {
+            result = await lookupOENB(isbn: isbn)
+        }
+
+        // If DACH catalogs didn't find the book, try Google Books then Open Library
         if result == nil {
             result = await lookupGoogleBooks(isbn: isbn)
         }
@@ -139,10 +153,42 @@ public final class ISBNLookupService {
         }
     }
 
-    // MARK: - 1. Deutsche Nationalbibliothek (DNB SRU MARC21-xml)
+    // MARK: - 1. Deutsche Nationalbibliothek & DACH SRU Catalogs (MARC21-xml)
 
     private func lookupDNB(isbn: String) async -> BookMetadataResult? {
-        guard let url = URL(string: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=3") else {
+        await lookupMARCSRU(
+            urlString: "https://services.dnb.de/sru/dnb?version=1.1&operation=searchRetrieve&query=num%3D\(isbn)&recordSchema=MARC21-xml&maximumRecords=3",
+            isbn: isbn,
+            sourceName: "DNB"
+        )
+    }
+
+    private func lookupHelveticat(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://nb-helveticat.alma.exlibrisgroup.com/view/sru/41SNL_51_INST?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=3",
+            isbn: isbn,
+            sourceName: "Helveticat (CH)"
+        )
+    }
+
+    private func lookupK10plus(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://sru.k10plus.de/opac-de-627?version=1.1&operation=searchRetrieve&query=pica.isb%3D\(isbn)&maximumRecords=3&recordSchema=marcxml",
+            isbn: isbn,
+            sourceName: "K10plus"
+        )
+    }
+
+    private func lookupOENB(isbn: String) async -> BookMetadataResult? {
+        await lookupMARCSRU(
+            urlString: "https://obv-at-oenb.alma.exlibrisgroup.com/view/sru/43ACC_ONB?version=1.2&operation=searchRetrieve&query=alma.isbn%3D\(isbn)&maximumRecords=3",
+            isbn: isbn,
+            sourceName: "ÖNB (AT)"
+        )
+    }
+
+    private func lookupMARCSRU(urlString: String, isbn: String, sourceName: String) async -> BookMetadataResult? {
+        guard let url = URL(string: urlString) else {
             return nil
         }
         do {
@@ -150,7 +196,7 @@ public final class ISBNLookupService {
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return nil
             }
-            return DNBParser.parse(xmlData: data, isbn: isbn)
+            return DNBParser.parse(xmlData: data, isbn: isbn, sourceName: sourceName)
         } catch {
             return nil
         }
@@ -320,6 +366,7 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         }
     }
 
+    private var inRecordData = false
     private var inRecord = false
     private var records: [[DataField]] = []
     private var currentRecord: [DataField] = []
@@ -327,7 +374,7 @@ public final class DNBParser: NSObject, XMLParserDelegate {
     private var currentSubfieldCode: String?
     private var currentText = ""
 
-    public static func parse(xmlData: Data, isbn: String) -> BookMetadataResult? {
+    public static func parse(xmlData: Data, isbn: String, sourceName: String = "DNB") -> BookMetadataResult? {
         let delegate = DNBParser()
         let parser = XMLParser(data: xmlData)
         parser.delegate = delegate
@@ -336,11 +383,11 @@ public final class DNBParser: NSObject, XMLParserDelegate {
         guard let fields = delegate.records.first(where: { $0.contains(where: { $0.tag == "245" }) }) else {
             return nil
         }
-        return buildMetadata(from: fields, forcedISBN: isbn)?.metadata
+        return buildMetadata(from: fields, forcedISBN: isbn, sourceName: sourceName)?.metadata
     }
 
     /// Parses all bibliographic records in a DNB SRU search response (used for online title search).
-    public static func parseAll(xmlData: Data) -> [(isbn: String, metadata: BookMetadataResult)] {
+    public static func parseAll(xmlData: Data, sourceName: String = "DNB") -> [(isbn: String, metadata: BookMetadataResult)] {
         let delegate = DNBParser()
         let parser = XMLParser(data: xmlData)
         parser.delegate = delegate
@@ -348,7 +395,7 @@ public final class DNBParser: NSObject, XMLParserDelegate {
 
         var results: [(isbn: String, metadata: BookMetadataResult)] = []
         for fields in delegate.records {
-            if let item = buildMetadata(from: fields, forcedISBN: nil) {
+            if let item = buildMetadata(from: fields, forcedISBN: nil, sourceName: sourceName) {
                 results.append(item)
             }
         }
@@ -357,7 +404,8 @@ public final class DNBParser: NSObject, XMLParserDelegate {
 
     private static func buildMetadata(
         from fields: [DataField],
-        forcedISBN: String?
+        forcedISBN: String?,
+        sourceName: String = "DNB"
     ) -> (isbn: String, metadata: BookMetadataResult)? {
         let f245 = fields.first(where: { $0.tag == "245" })
         let titleA = cleanMARC(f245?.first("a") ?? "")
@@ -381,23 +429,42 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             }
         }
 
-        // Series fields (490, 830, 800)
-        let f830 = fields.first(where: { $0.tag == "830" })
-        let f490 = fields.first(where: { $0.tag == "490" })
-        let f800 = fields.first(where: { $0.tag == "800" })
+        // Check per-ISBN volume number in matching 020 $q (e.g. Helveticat multi-volume records)
+        let volumeFrom020 = extractVolumeForISBN(forcedISBN, from: fields)
+
+        // Series fields (490, 830, 800) - prefer fields that explicitly carry $v
+        let f830WithV = fields.first(where: { $0.tag == "830" && !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f490WithV = fields.first(where: { $0.tag == "490" && !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f800WithV = fields.first(where: { $0.tag == "800" && !cleanMARC($0.first("v") ?? "").isEmpty })
+        let f830 = f830WithV ?? fields.first(where: { $0.tag == "830" })
+        let f490 = f490WithV ?? fields.first(where: { $0.tag == "490" })
+        let f800 = f800WithV ?? fields.first(where: { $0.tag == "800" })
 
         var explicitSeries: String?
         var explicitVolume: String?
 
-        // If 245 has $n (e.g. "One piece" / $n "1." / $p "Das Abenteuer beginnt"), that's the clearest series+volume!
+        // 1. 245 $n (e.g. "One piece" / $n "1." / $p "Das Abenteuer beginnt")
         if !partNumN.isEmpty {
             explicitSeries = titleA
             explicitVolume = partNumN
+        } else if let vol020 = volumeFrom020 {
+            // 2. Per-ISBN 020 $q beats volume-less genre 490 $a (e.g. Helveticat 490 "Comedy")
+            explicitSeries = titleA
+            explicitVolume = vol020
+        } else if let f830V = f830WithV, let s830 = f830V.first("a"), !cleanMARC(s830).isEmpty {
+            explicitSeries = cleanMARC(s830)
+            explicitVolume = cleanMARC(f830V.first("v") ?? f490?.first("v") ?? "")
+        } else if let f490V = f490WithV, let s490 = f490V.first("a"), !cleanMARC(s490).isEmpty {
+            explicitSeries = clean490Series(s490)
+            explicitVolume = cleanMARC(f490V.first("v") ?? "")
+        } else if let f800V = f800WithV, let s800 = f800V.first("t"), !cleanMARC(s800).isEmpty {
+            explicitSeries = cleanMARC(s800)
+            explicitVolume = cleanMARC(f800V.first("v") ?? "")
         } else if let s830 = f830?.first("a"), !cleanMARC(s830).isEmpty {
             explicitSeries = cleanMARC(s830)
             explicitVolume = cleanMARC(f830?.first("v") ?? f490?.first("v") ?? "")
         } else if let s490 = f490?.first("a"), !cleanMARC(s490).isEmpty {
-            explicitSeries = cleanMARC(s490)
+            explicitSeries = clean490Series(s490)
             explicitVolume = cleanMARC(f490?.first("v") ?? "")
         } else if let s800 = f800?.first("t"), !cleanMARC(s800).isEmpty {
             explicitSeries = cleanMARC(s800)
@@ -435,11 +502,13 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             }
         }
 
-        // Publisher & Year (264 or 260)
+        // Publisher & Year (264 or 260) - strip brackets like "[20]23"
         let pubField = fields.first(where: { $0.tag == "264" }) ?? fields.first(where: { $0.tag == "260" })
         let publisher = cleanMARC(pubField?.first("b") ?? "")
-        let rawYear = pubField?.first("c") ?? ""
-        let year = rawYear.components(separatedBy: CharacterSet.decimalDigits.inverted)
+        let rawYear = (pubField?.first("c") ?? "")
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+        var year = rawYear.components(separatedBy: CharacterSet.decimalDigits.inverted)
             .first(where: { $0.count == 4 }) ?? ""
 
         // Language & Original Language (041)
@@ -449,10 +518,22 @@ public final class DNBParser: NSObject, XMLParserDelegate {
 
         // Page count (300 $a e.g. "205 S." or "384 Seiten")
         let f300 = fields.first(where: { $0.tag == "300" })?.first("a") ?? ""
-        let pageCount: Int? = f300
+        var pageCount: Int? = f300
             .components(separatedBy: CharacterSet.decimalDigits.inverted)
             .compactMap { Int($0) }
             .first(where: { $0 >= 10 && $0 <= 5000 })
+
+        // Per-volume 505 $a overrides for multi-volume records (e.g. Helveticat "1: [2019]. - 187 Seiten")
+        if let vol020 = volumeFrom020,
+           let volInt = extractLeadingInt(from: vol020) {
+            let perVol = extractPerVolume505Info(volumeNumber: volInt, from: fields)
+            if let volYear = perVol.year {
+                year = volYear
+            }
+            if pageCount == nil, let volPages = perVol.pageCount {
+                pageCount = volPages
+            }
+        }
 
         // DDC classification (082 $a) & Subjects (650/655/689 $a)
         let ddcCodes = fields.filter { $0.tag == "082" }.compactMap { $0.first("a") }
@@ -512,9 +593,98 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             coverData: nil,
             synopsis: dnbSynopsis,
             synopsisURL: inhaltstextURL,
-            source: "DNB"
+            source: sourceName
         )
         return (isbn: resolvedISBN, metadata: result)
+    }
+
+    private static func clean490Series(_ raw: String) -> String {
+        let cleaned = cleanMARC(raw)
+        if let range = cleaned.range(of: " / ") {
+            return String(cleaned[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cleaned
+    }
+
+    private static func extractVolumeForISBN(_ forcedISBN: String?, from fields: [DataField]) -> String? {
+        guard let target = forcedISBN, let normTarget = ISBNUtils.normalize(target) else { return nil }
+        for f020 in fields where f020.tag == "020" {
+            let candidatesA = f020.all("a")
+            let matchesISBN = candidatesA.contains { rawA in
+                let token = rawA.split(separator: " ").first.map(String.init) ?? rawA
+                return ISBNUtils.normalize(token) == normTarget
+            }
+            guard matchesISBN else { continue }
+            for q in f020.all("q") {
+                if let vol = extractVolumeFrom020Q(q) {
+                    return vol
+                }
+            }
+        }
+        return nil
+    }
+
+    static func extractVolumeFrom020Q(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("(") && s.hasSuffix(")") && s.count >= 2 {
+            s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !s.isEmpty else { return nil }
+        let lower = s.lowercased()
+        let rejectTerms = ["eur", "chf", "dm", "€", "$", "behältnis", "schuber", "kassette", "set"]
+        if rejectTerms.contains(where: { lower.contains($0) }) {
+            return nil
+        }
+        let pattern = #"^(?:(?:band|bd\.?|vol\.?|volume|teil|t\.?)\s*)?(\d{1,3}(?:\s*[-–]\s*\d{1,3})?)\.?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else {
+            return nil
+        }
+        let ns = s as NSString
+        guard let match = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+        return ns.substring(with: match.range(at: 1))
+            .replacingOccurrences(of: "–", with: "-")
+            .replacingOccurrences(of: " ", with: "")
+    }
+
+    private static func extractLeadingInt(from volumeString: String) -> Int? {
+        let digits = volumeString.prefix(while: { $0.isNumber })
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
+    private static func extractPerVolume505Info(volumeNumber: Int, from fields: [DataField]) -> (year: String?, pageCount: Int?) {
+        let prefixPattern = #"^(?:(?:band|bd\.?)\s*)?\#(volumeNumber)\s*:\s*(.+)$"#
+        guard let lineRegex = try? NSRegularExpression(pattern: prefixPattern, options: .caseInsensitive) else {
+            return (nil, nil)
+        }
+        for f505 in fields where f505.tag == "505" {
+            for rawA in f505.all("a") {
+                let line = rawA.trimmingCharacters(in: .whitespacesAndNewlines)
+                let ns = line as NSString
+                guard let match = lineRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+                      match.numberOfRanges >= 2 else {
+                    continue
+                }
+                let rest = ns.substring(with: match.range(at: 1))
+                    .replacingOccurrences(of: "[", with: "")
+                    .replacingOccurrences(of: "]", with: "")
+                let year = rest.components(separatedBy: CharacterSet.decimalDigits.inverted)
+                    .first(where: { $0.count == 4 && ($0.hasPrefix("19") || $0.hasPrefix("20")) })
+                var pages: Int?
+                if let pageRegex = try? NSRegularExpression(pattern: #"(\d{2,4})\s*(?:Seiten|S\.|pages|p\.)"#, options: .caseInsensitive),
+                   let pMatch = pageRegex.firstMatch(in: rest, range: NSRange(location: 0, length: (rest as NSString).length)),
+                   pMatch.numberOfRanges >= 2 {
+                    let val = Int((rest as NSString).substring(with: pMatch.range(at: 1)))
+                    if let val, (10...5000).contains(val) {
+                        pages = val
+                    }
+                }
+                return (year, pages)
+            }
+        }
+        return (nil, nil)
     }
 
     private static func cleanMARC(_ raw: String) -> String {
@@ -536,7 +706,9 @@ public final class DNBParser: NSObject, XMLParserDelegate {
 
     public func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
         let local = elementName.components(separatedBy: ":").last ?? elementName
-        if local == "record" && attributeDict["type"] == "Bibliographic" {
+        if local == "recordData" {
+            inRecordData = true
+        } else if local == "record" && (attributeDict["type"] == "Bibliographic" || inRecordData) {
             inRecord = true
             currentRecord = []
         } else if inRecord && local == "datafield", let tag = attributeDict["tag"] {
@@ -566,6 +738,8 @@ public final class DNBParser: NSObject, XMLParserDelegate {
             records.append(currentRecord)
             currentRecord = []
             inRecord = false
+        } else if local == "recordData" {
+            inRecordData = false
         }
     }
 }
