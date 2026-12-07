@@ -124,20 +124,20 @@ function cleanDnbAuthor(raw) {
 
 function mapLanguageCode(raw) {
   const s = String(raw || '').trim().toLowerCase();
-  if (s === 'ger' || s === 'deu' || s === 'de') return 'Deutsch';
-  if (s === 'eng' || s === 'en') return 'Englisch';
-  if (s === 'jpn' || s === 'ja') return 'Japanisch';
-  if (s === 'fre' || s === 'fra' || s === 'fr') return 'Französisch';
-  if (s === 'ita' || s === 'it') return 'Italienisch';
-  if (s === 'spa' || s === 'es') return 'Spanisch';
-  if (s === 'kor' || s === 'ko') return 'Koreanisch';
-  if (s === 'dut' || s === 'nld' || s === 'nl' || s === 'nederlands') return 'Niederländisch';
-  if (s === 'swe' || s === 'sv' || s === 'svenska') return 'Schwedisch';
-  if (s === 'nor' || s === 'nob' || s === 'nno' || s === 'no' || s === 'norsk') return 'Norwegisch';
-  if (s === 'pol' || s === 'pl' || s === 'polski') return 'Polnisch';
-  if (s === 'chi' || s === 'zho' || s === 'zh') return 'Chinesisch';
-  if (s === 'por' || s === 'pt') return 'Portugiesisch';
-  if (s === 'rus' || s === 'ru') return 'Russisch';
+  if (s === 'ger' || s === 'deu' || s === 'de' || s === 'deutsch') return 'Deutsch';
+  if (s === 'eng' || s === 'en' || s === 'englisch') return 'Englisch';
+  if (s === 'jpn' || s === 'ja' || s === 'japanisch') return 'Japanisch';
+  if (s === 'fre' || s === 'fra' || s === 'fr' || s === 'französisch') return 'Französisch';
+  if (s === 'ita' || s === 'it' || s === 'italienisch') return 'Italienisch';
+  if (s === 'spa' || s === 'es' || s === 'spanisch') return 'Spanisch';
+  if (s === 'kor' || s === 'ko' || s === 'koreanisch') return 'Koreanisch';
+  if (s === 'dut' || s === 'nld' || s === 'nl' || s === 'nederlands' || s === 'niederländisch') return 'Niederländisch';
+  if (s === 'swe' || s === 'sv' || s === 'svenska' || s === 'schwedisch') return 'Schwedisch';
+  if (s === 'nor' || s === 'nob' || s === 'nno' || s === 'no' || s === 'norsk' || s === 'norwegisch') return 'Norwegisch';
+  if (s === 'pol' || s === 'pl' || s === 'polski' || s === 'polnisch') return 'Polnisch';
+  if (s === 'chi' || s === 'zho' || s === 'zh' || s === 'chinesisch') return 'Chinesisch';
+  if (s === 'por' || s === 'pt' || s === 'portugiesisch') return 'Portugiesisch';
+  if (s === 'rus' || s === 'ru' || s === 'russisch') return 'Russisch';
   if (!s || s === 'und' || s === 'zxx' || s === 'mul' || s === '|||') return '';
   return raw ? String(raw).toUpperCase() : '';
 }
@@ -160,24 +160,24 @@ function detectISBNRegion(rawIsbn) {
 function catalogWavesForRegion(region) {
   switch (region) {
     case 'dach':
-      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'k10plus', 'hbz', 'oenb'], ['googleBooks', 'openLibrary', 'loc']];
+      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'k10plus', 'hbz', 'oenb'], ['jpc', 'googleBooks', 'openLibrary', 'loc']];
     case 'francophone':
-      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'bnf'], ['k10plus', 'oenb', 'googleBooks', 'openLibrary', 'loc']];
+      return [['dnb'], ['oevk'], ['helveticat', 'swisscovery', 'bnf'], ['k10plus', 'oenb', 'jpc', 'googleBooks', 'openLibrary', 'loc']];
     case 'english':
-      return [['loc', 'openLibrary'], ['dnb', 'oevk', 'k10plus', 'helveticat', 'swisscovery'], ['googleBooks']];
+      return [['loc', 'openLibrary'], ['dnb', 'oevk', 'k10plus', 'helveticat', 'swisscovery'], ['jpc', 'googleBooks']];
     case 'japan':
-      return [['openbd'], ['dnb', 'oevk', 'k10plus', 'openLibrary', 'loc', 'googleBooks']];
+      return [['openbd'], ['dnb', 'oevk', 'k10plus', 'jpc', 'openLibrary', 'loc', 'googleBooks']];
     case 'netherlands':
-      return [['kbNL'], ['dnb', 'oevk', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+      return [['kbNL'], ['dnb', 'oevk', 'k10plus', 'openLibrary', 'jpc', 'googleBooks', 'loc']];
     case 'sweden':
-      return [['librisSE'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+      return [['librisSE'], ['dnb', 'k10plus', 'openLibrary', 'jpc', 'googleBooks', 'loc']];
     case 'norway':
-      return [['bibsysNO'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+      return [['bibsysNO'], ['dnb', 'k10plus', 'openLibrary', 'jpc', 'googleBooks', 'loc']];
     case 'poland':
-      return [['bnPL'], ['dnb', 'k10plus', 'openLibrary', 'googleBooks', 'loc']];
+      return [['bnPL'], ['dnb', 'k10plus', 'openLibrary', 'jpc', 'googleBooks', 'loc']];
     case 'international':
     default:
-      return [['dnb', 'oevk', 'helveticat', 'swisscovery', 'k10plus', 'oenb'], ['loc', 'bnf', 'openLibrary', 'googleBooks']];
+      return [['dnb', 'oevk', 'helveticat', 'swisscovery', 'k10plus', 'oenb'], ['loc', 'bnf', 'jpc', 'openLibrary', 'googleBooks']];
   }
 }
 
@@ -930,6 +930,220 @@ async function lookupBNPL(isbn) {
   }
 }
 
+function foldForAuthorMatch(raw) {
+  return String(raw || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\./g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripJPCAuthorPrefix(title, authors = []) {
+  const idx = String(title || '').indexOf(': ');
+  if (idx === -1) return String(title || '');
+  const prefix = title.slice(0, idx).trim();
+  const rest = title.slice(idx + 2).trim();
+  if (!prefix || !rest || !Array.isArray(authors) || authors.length === 0) return title;
+
+  const foldedPrefix = foldForAuthorMatch(prefix);
+  for (const author of authors) {
+    const foldedName = foldForAuthorMatch(author?.name || '');
+    if (!foldedName) continue;
+    if (foldedPrefix === foldedName) {
+      return rest;
+    }
+
+    const commaIdx = prefix.indexOf(',');
+    if (commaIdx !== -1) {
+      const prefixLast = foldForAuthorMatch(prefix.slice(0, commaIdx));
+      const prefixFirst = foldForAuthorMatch(prefix.slice(commaIdx + 1));
+      if (!prefixLast || !prefixFirst) continue;
+
+      const authorTokens = foldedName.split(/\s+/).filter(Boolean);
+      const familyFolded = foldForAuthorMatch(author?.familyName || '');
+      const givenFolded = foldForAuthorMatch(author?.givenName || '');
+
+      const effectiveLast = familyFolded || authorTokens[authorTokens.length - 1] || '';
+      const effectiveGiven = givenFolded || (authorTokens.length > 1 ? authorTokens.slice(0, -1).join(' ') : '');
+
+      if (effectiveLast && prefixLast === effectiveLast && effectiveGiven) {
+        const pTokens = prefixFirst.split(/[\s.]+/).filter(Boolean);
+        const gTokens = effectiveGiven.split(/[\s.]+/).filter(Boolean);
+        if (
+          pTokens.length > 0 &&
+          pTokens.length <= gTokens.length &&
+          pTokens.every((pt, i) => gTokens[i].startsWith(pt))
+        ) {
+          return rest;
+        }
+      }
+
+      if (authorTokens.length === 1 && prefixLast.length >= 3) {
+        const compactFirst = prefixFirst.replace(/[^a-z]/g, '');
+        if (
+          compactFirst.length >= 1 &&
+          compactFirst.length <= 3 &&
+          foldedName.startsWith(compactFirst) &&
+          foldedName.endsWith(prefixLast)
+        ) {
+          return rest;
+        }
+      }
+    }
+  }
+
+  return title;
+}
+
+function extractJPCDlValue(label, html) {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(
+    `<dt[^>]*>(?:<[^>]+>|\\s)*${escaped}:?(?:<\\/[^>]+>|\\s)*<\\/dt>\\s*<dd[^>]*>([\\s\\S]*?)<\\/dd>`,
+    'i'
+  );
+  const m = String(html || '').match(regex);
+  if (!m) return '';
+  return decodeXmlEntities(m[1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+function parseJPC(html, isbn = '') {
+  const targetISBN = normalizeISBN(isbn) || String(isbn || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+  if (!targetISBN || !html || typeof html !== 'string') return null;
+
+  const ldRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let product = null;
+  let subjectOf = null;
+  let match;
+
+  while ((match = ldRegex.exec(html)) !== null) {
+    try {
+      const obj = JSON.parse(match[1].trim());
+      if (obj && obj['@type'] === 'Product' && obj.subjectOf && obj.subjectOf['@type'] === 'Book') {
+        product = obj;
+        subjectOf = obj.subjectOf;
+        break;
+      }
+    } catch {
+      // ignore invalid JSON-LD block
+    }
+  }
+
+  if (!product || !subjectOf) return null;
+
+  const rawGtin = String(product.gtin || subjectOf.isbn || '').trim();
+  if (rawGtin) {
+    const normGtin = normalizeISBN(rawGtin) || rawGtin.replace(/[^0-9Xx]/g, '').toUpperCase();
+    if (normGtin !== targetISBN) return null;
+  }
+
+  const rawAuthorArr = Array.isArray(subjectOf.author)
+    ? subjectOf.author
+    : subjectOf.author && typeof subjectOf.author === 'object'
+      ? [subjectOf.author]
+      : [];
+  const authorEntries = rawAuthorArr
+    .map((a) => ({
+      name: String(a?.name || '').trim(),
+      givenName: String(a?.givenName || '').trim(),
+      familyName: String(a?.familyName || '').trim()
+    }))
+    .filter((a) => a.name);
+  const authors = authorEntries.map((a) => a.name).join(', ');
+
+  const rawTitle = String(subjectOf.name || product.name || '').trim();
+  if (!rawTitle) return null;
+  const title = stripJPCAuthorPrefix(rawTitle, authorEntries);
+
+  const publisher =
+    typeof subjectOf.publisher === 'object' && subjectOf.publisher
+      ? String(subjectOf.publisher.name || '').trim()
+      : String(subjectOf.publisher || '').trim();
+
+  const publishedYear = extractFourDigitYear(subjectOf.datePublished || '');
+
+  const originalTitle =
+    typeof subjectOf.translationOfWork === 'string'
+      ? subjectOf.translationOfWork.trim()
+      : typeof subjectOf.translationOfWork === 'object' && subjectOf.translationOfWork
+        ? String(subjectOf.translationOfWork.name || '').trim()
+        : '';
+
+  let pageCount = null;
+  if (typeof subjectOf.numberOfPages === 'number' && subjectOf.numberOfPages >= 10 && subjectOf.numberOfPages <= 5000) {
+    pageCount = subjectOf.numberOfPages;
+  } else {
+    const umfang = extractJPCDlValue('Umfang', html);
+    const pm = umfang.match(/(\d{2,4})\s*(?:Seiten|S\.|pages|p\.)/i);
+    if (pm) {
+      const p = Number(pm[1]);
+      if (p >= 10 && p <= 5000) pageCount = p;
+    }
+  }
+
+  const rawLang = extractJPCDlValue('Sprache', html);
+  const language = mapLanguageCode(rawLang) || mapLanguageCode(detectISBNRegion(targetISBN).defaultLanguageCode);
+
+  const subjects = [];
+  if (Array.isArray(subjectOf.keywords)) {
+    for (const kw of subjectOf.keywords) {
+      if (typeof kw === 'string' && kw.trim()) {
+        subjects.push(kw.trim());
+      } else if (kw && typeof kw === 'object') {
+        const text = String(kw.text || '').trim();
+        const code = String(kw.code || '').trim();
+        if (text) subjects.push(text);
+        if (code && !/^[A-Z]{2,}\d{2,}$/.test(code)) subjects.push(code);
+      }
+    }
+  }
+
+  const coverURL = String(subjectOf.image || product.image || '').trim().replace(/^http:\/\//, 'https://');
+
+  let synopsis = '';
+  const synMatch = html.match(/<h3>\s*(?:Klappentext|Beschreibung)\s*<\/h3>([\s\S]*?)<\/div>/i);
+  if (synMatch) {
+    const cleaned = cleanSynopsisHTML(synMatch[1]);
+    if (cleaned.length >= 20) synopsis = cleaned;
+  }
+
+  const parsed = parseVolume({ title });
+
+  return {
+    isbn: targetISBN,
+    title,
+    originalTitle,
+    subtitle: '',
+    authors,
+    publisher,
+    publishedYear,
+    language,
+    pageCount,
+    bookType: classifyBook({ title, publisher, subjects }),
+    seriesName: parsed.seriesName,
+    volumeNumber: parsed.volumeStart,
+    volumeEndNumber: parsed.volumeEnd,
+    coverURL,
+    synopsis,
+    synopsisURL: '',
+    source: 'JPC (Buchhandel)'
+  };
+}
+
+async function lookupJPC(isbn) {
+  try {
+    // Always use /s/<isbn> (jpc.de/robots.txt allows /s/, disallows /jpcng/books/detail/-/isbn/)
+    const resp = await fetchWithTimeout(`https://www.jpc.de/s/${encodeURIComponent(isbn)}`, {}, 7000);
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    return parseJPC(html, isbn);
+  } catch {
+    return null;
+  }
+}
+
 async function lookupGoogleBooks(isbn) {
   try {
     const url = `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}`;
@@ -1093,6 +1307,11 @@ async function fetchSynopsis({ isbn = '', title = '', author = '', language = ''
       return oevkMeta.synopsis;
     }
 
+    const jpcMeta = await lookupJPC(isbn);
+    if (jpcMeta && jpcMeta.synopsis && jpcMeta.synopsis.length >= 30) {
+      return jpcMeta.synopsis;
+    }
+
     try {
       const country = language.toLowerCase().includes('engl') ? 'us' : 'de';
       const resp = await fetchWithTimeout(`https://itunes.apple.com/lookup?isbn=${encodeURIComponent(isbn)}&country=${country}`, {}, 7000);
@@ -1162,6 +1381,7 @@ async function fetchFromSource(source, isbn) {
     case 'librisSE': return lookupLibrisSE(isbn);
     case 'bibsysNO': return lookupBibsysNO(isbn);
     case 'bnPL': return lookupBNPL(isbn);
+    case 'jpc': return lookupJPC(isbn);
     case 'googleBooks': return lookupGoogleBooks(isbn);
     case 'openLibrary': return lookupOpenLibrary(isbn);
     default: return null;
@@ -1614,6 +1834,8 @@ module.exports = {
   parseOpenBD,
   parseLibrisSE,
   parseBNPoland,
+  parseJPC,
+  stripJPCAuthorPrefix,
   extractPrintCandidates,
   selectBestISBN,
   cleanSynopsisHTML,

@@ -42,23 +42,23 @@ public enum ISBNRegion: String, Equatable, Sendable {
     public var catalogWaves: [[ISBNLookupSource]] {
         switch self {
         case .dach:
-            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .k10plus, .hbz, .oenb], [.googleBooks, .openLibrary, .loc]]
+            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .k10plus, .hbz, .oenb], [.jpc, .googleBooks, .openLibrary, .loc]]
         case .francophone:
-            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .bnf], [.k10plus, .oenb, .googleBooks, .openLibrary, .loc]]
+            return [[.dnb], [.oevk], [.helveticat, .swisscovery, .bnf], [.k10plus, .oenb, .jpc, .googleBooks, .openLibrary, .loc]]
         case .english:
-            return [[.loc, .openLibrary], [.dnb, .oevk, .k10plus, .helveticat, .swisscovery], [.googleBooks]]
+            return [[.loc, .openLibrary], [.dnb, .oevk, .k10plus, .helveticat, .swisscovery], [.jpc, .googleBooks]]
         case .japan:
-            return [[.openbd], [.dnb, .oevk, .k10plus, .openLibrary, .loc, .googleBooks]]
+            return [[.openbd], [.dnb, .oevk, .k10plus, .jpc, .openLibrary, .loc, .googleBooks]]
         case .netherlands:
-            return [[.kbNL], [.dnb, .oevk, .k10plus, .openLibrary, .googleBooks, .loc]]
+            return [[.kbNL], [.dnb, .oevk, .k10plus, .openLibrary, .jpc, .googleBooks, .loc]]
         case .sweden:
-            return [[.librisSE], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+            return [[.librisSE], [.dnb, .k10plus, .openLibrary, .jpc, .googleBooks, .loc]]
         case .norway:
-            return [[.bibsysNO], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+            return [[.bibsysNO], [.dnb, .k10plus, .openLibrary, .jpc, .googleBooks, .loc]]
         case .poland:
-            return [[.bnPL], [.dnb, .k10plus, .openLibrary, .googleBooks, .loc]]
+            return [[.bnPL], [.dnb, .k10plus, .openLibrary, .jpc, .googleBooks, .loc]]
         case .international:
-            return [[.dnb, .oevk, .helveticat, .swisscovery, .k10plus, .oenb], [.loc, .bnf, .openLibrary, .googleBooks]]
+            return [[.dnb, .oevk, .helveticat, .swisscovery, .k10plus, .oenb], [.loc, .bnf, .jpc, .openLibrary, .googleBooks]]
         }
     }
 }
@@ -78,6 +78,7 @@ public enum ISBNLookupSource: String, Equatable, Sendable {
     case librisSE
     case bibsysNO
     case bnPL
+    case jpc
     case googleBooks
     case openLibrary
 }
@@ -268,6 +269,7 @@ public final class ISBNLookupService: @unchecked Sendable {
         case .librisSE: return await lookupLibrisSE(isbn: isbn)
         case .bibsysNO: return await lookupBibsysNO(isbn: isbn)
         case .bnPL: return await lookupBNPL(isbn: isbn)
+        case .jpc: return await lookupJPC(isbn: isbn)
         case .googleBooks: return await lookupGoogleBooks(isbn: isbn)
         case .openLibrary: return await lookupOpenLibrary(isbn: isbn)
         }
@@ -565,23 +567,309 @@ public final class ISBNLookupService: @unchecked Sendable {
 
     public static func mapLanguageCode(_ raw: String) -> String {
         switch raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
-        case "ger", "deu", "de": return "Deutsch"
-        case "eng", "en": return "Englisch"
-        case "jpn", "ja": return "Japanisch"
-        case "fre", "fra", "fr": return "Französisch"
-        case "spa", "es": return "Spanisch"
-        case "ita", "it": return "Italienisch"
-        case "kor", "ko": return "Koreanisch"
-        case "dut", "nld", "nl", "nederlands": return "Niederländisch"
-        case "swe", "sv", "svenska": return "Schwedisch"
-        case "nor", "nob", "nno", "no", "norsk": return "Norwegisch"
-        case "pol", "pl", "polski": return "Polnisch"
-        case "chi", "zho", "zh": return "Chinesisch"
-        case "por", "pt": return "Portugiesisch"
-        case "rus", "ru": return "Russisch"
+        case "ger", "deu", "de", "deutsch": return "Deutsch"
+        case "eng", "en", "englisch": return "Englisch"
+        case "jpn", "ja", "japanisch": return "Japanisch"
+        case "fre", "fra", "fr", "französisch": return "Französisch"
+        case "spa", "es", "spanisch": return "Spanisch"
+        case "ita", "it", "italienisch": return "Italienisch"
+        case "kor", "ko", "koreanisch": return "Koreanisch"
+        case "dut", "nld", "nl", "nederlands", "niederländisch": return "Niederländisch"
+        case "swe", "sv", "svenska", "schwedisch": return "Schwedisch"
+        case "nor", "nob", "nno", "no", "norsk", "norwegisch": return "Norwegisch"
+        case "pol", "pl", "polski", "polnisch": return "Polnisch"
+        case "chi", "zho", "zh", "chinesisch": return "Chinesisch"
+        case "por", "pt", "portugiesisch": return "Portugiesisch"
+        case "rus", "ru", "russisch": return "Russisch"
         case "", "und", "zxx", "mul", "|||": return ""
         default: return raw.uppercased()
         }
+    }
+
+    // MARK: - 4. JPC German Book-Trade Catalog (Schema.org JSON-LD)
+
+    private func lookupJPC(isbn: String) async -> BookMetadataResult? {
+        // Always use /s/<isbn> (jpc.de/robots.txt allows /s/, disallows /jpcng/books/detail/-/isbn/)
+        guard let url = URL(string: "https://www.jpc.de/s/\(isbn)") else {
+            return nil
+        }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                return nil
+            }
+            return Self.parseJPC(html: html, isbn: isbn)
+        } catch {
+            return nil
+        }
+    }
+
+    public static func parseJPC(html: String, isbn: String) -> BookMetadataResult? {
+        let targetISBN = ISBNUtils.normalize(isbn) ?? isbn.filter { $0.isNumber || $0 == "X" || $0 == "x" }.uppercased()
+        guard !targetISBN.isEmpty,
+              let ldRegex = try? NSRegularExpression(
+                  pattern: #"<script[^>]*type=["']application/ld\+json["'][^>]*>([\s\S]*?)</script>"#,
+                  options: [.caseInsensitive]
+              ) else {
+            return nil
+        }
+
+        let nsHTML = html as NSString
+        let matches = ldRegex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+        var product: [String: Any]?
+        var subjectOf: [String: Any]?
+
+        for match in matches {
+            guard match.numberOfRanges >= 2 else { continue }
+            let rawJSON = nsHTML.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let jsonData = rawJSON.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+                continue
+            }
+            let objType = (obj["@type"] as? String) ?? ""
+            guard objType == "Product",
+                  let sub = obj["subjectOf"] as? [String: Any],
+                  (sub["@type"] as? String) == "Book" else {
+                continue
+            }
+            product = obj
+            subjectOf = sub
+            break
+        }
+
+        guard let product, let subjectOf else { return nil }
+
+        // Verify GTIN/ISBN matches requested ISBN to guard against fallback redirects
+        if let rawGtin = (product["gtin"] as? String) ?? (subjectOf["isbn"] as? String) {
+            let trimmedGtin = rawGtin.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedGtin.isEmpty {
+                let normGtin = ISBNUtils.normalize(trimmedGtin) ?? trimmedGtin.filter { $0.isNumber || $0 == "X" || $0 == "x" }.uppercased()
+                guard normGtin == targetISBN else { return nil }
+            }
+        }
+
+        let rawAuthorsList: [[String: Any]] = {
+            if let arr = subjectOf["author"] as? [[String: Any]] { return arr }
+            if let single = subjectOf["author"] as? [String: Any] { return [single] }
+            return []
+        }()
+        let authorEntries: [(name: String, givenName: String, familyName: String)] = rawAuthorsList.compactMap { dict in
+            let name = ((dict["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let given = ((dict["givenName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let family = ((dict["familyName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return (name, given, family)
+        }
+        let authors = authorEntries.map(\.name).joined(separator: ", ")
+
+        let rawTitle = ((subjectOf["name"] as? String) ?? (product["name"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTitle.isEmpty else { return nil }
+        let title = stripJPCAuthorPrefix(rawTitle, authors: authorEntries)
+
+        let publisher: String = {
+            if let pubDict = subjectOf["publisher"] as? [String: Any] {
+                return ((pubDict["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let pubStr = subjectOf["publisher"] as? String {
+                return pubStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return ""
+        }()
+
+        let publishedYear = extractFourDigitYear(from: (subjectOf["datePublished"] as? String) ?? "")
+
+        let originalTitle: String = {
+            if let s = subjectOf["translationOfWork"] as? String {
+                return s.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let dict = subjectOf["translationOfWork"] as? [String: Any],
+               let s = dict["name"] as? String {
+                return s.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return ""
+        }()
+
+        var pageCount: Int?
+        if let pages = subjectOf["numberOfPages"] as? Int, (10...5000).contains(pages) {
+            pageCount = pages
+        } else if let umfangVal = extractJPCDlValue(label: "Umfang", in: html),
+                  let pageRegex = try? NSRegularExpression(pattern: #"(\d{2,4})\s*(?:Seiten|S\.|pages|p\.)"#, options: [.caseInsensitive]),
+                  let m = pageRegex.firstMatch(in: umfangVal, range: NSRange(location: 0, length: (umfangVal as NSString).length)),
+                  let p = Int((umfangVal as NSString).substring(with: m.range(at: 1))),
+                  (10...5000).contains(p) {
+            pageCount = p
+        }
+
+        let language: String = {
+            if let rawLang = extractJPCDlValue(label: "Sprache", in: html) {
+                let mapped = mapLanguageCode(rawLang)
+                if !mapped.isEmpty { return mapped }
+            }
+            return mapLanguageCode(ISBNRegion.detect(isbn: targetISBN).defaultLanguageCode)
+        }()
+
+        var subjects: [String] = []
+        if let rawKeywords = subjectOf["keywords"] as? [Any] {
+            let opaqueCodeRegex = try? NSRegularExpression(pattern: #"^[A-Z]{2,}\d{2,}$"#)
+            for item in rawKeywords {
+                if let str = item as? String {
+                    let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { subjects.append(trimmed) }
+                } else if let dict = item as? [String: Any] {
+                    if let text = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !text.isEmpty {
+                        subjects.append(text)
+                    }
+                    if let code = (dict["code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !code.isEmpty {
+                        let isOpaque: Bool = {
+                            guard let opaqueCodeRegex else { return false }
+                            let ns = code as NSString
+                            return opaqueCodeRegex.firstMatch(in: code, range: NSRange(location: 0, length: ns.length)) != nil
+                        }()
+                        if !isOpaque {
+                            subjects.append(code)
+                        }
+                    }
+                }
+            }
+        }
+
+        let rawCover = ((subjectOf["image"] as? String) ?? (product["image"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let coverURL = rawCover.replacingOccurrences(of: "http://", with: "https://")
+
+        let synopsis: String = {
+            guard let synRegex = try? NSRegularExpression(
+                pattern: #"<h3>\s*(?:Klappentext|Beschreibung)\s*</h3>([\s\S]*?)</div>"#,
+                options: [.caseInsensitive]
+            ),
+            let m = synRegex.firstMatch(in: html, range: NSRange(location: 0, length: nsHTML.length)),
+            m.numberOfRanges >= 2 else {
+                return ""
+            }
+            let rawSyn = nsHTML.substring(with: m.range(at: 1))
+            let cleaned = SynopsisCleaner.clean(rawSyn)
+            return cleaned.count >= 20 ? cleaned : ""
+        }()
+
+        let parsed = VolumeParser.parse(title: title, subtitle: "")
+        let bookType = BookTypeClassifier.classify(
+            title: title,
+            subtitle: "",
+            publisher: publisher,
+            subjects: subjects,
+            ddc: [],
+            originalLanguage: ""
+        )
+
+        return BookMetadataResult(
+            title: title,
+            originalTitle: originalTitle,
+            subtitle: "",
+            authors: authors,
+            publisher: publisher,
+            publishedYear: publishedYear,
+            language: language,
+            pageCount: pageCount,
+            bookType: bookType,
+            seriesName: parsed.seriesName,
+            volumeNumber: parsed.volumeStart,
+            volumeEndNumber: parsed.volumeEnd,
+            coverURL: coverURL,
+            coverData: nil,
+            synopsis: synopsis,
+            source: "JPC (Buchhandel)"
+        )
+    }
+
+    static func stripJPCAuthorPrefix(
+        _ title: String,
+        authors: [(name: String, givenName: String, familyName: String)]
+    ) -> String {
+        guard let colonRange = title.range(of: ": ") else { return title }
+        let prefix = String(title[..<colonRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = String(title[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prefix.isEmpty, !rest.isEmpty, !authors.isEmpty else { return title }
+
+        let foldedPrefix = foldForAuthorMatch(prefix)
+        for author in authors {
+            let foldedName = foldForAuthorMatch(author.name)
+            if foldedPrefix == foldedName {
+                return rest
+            }
+
+            let commaParts = prefix.split(separator: ",", maxSplits: 1)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if commaParts.count == 2 {
+                let prefixLast = foldForAuthorMatch(commaParts[0])
+                let prefixFirst = foldForAuthorMatch(commaParts[1])
+                guard !prefixLast.isEmpty, !prefixFirst.isEmpty else { continue }
+
+                let authorTokens = foldedName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                let familyFolded = foldForAuthorMatch(author.familyName)
+                let givenFolded = foldForAuthorMatch(author.givenName)
+
+                let effectiveLast = !familyFolded.isEmpty ? familyFolded : (authorTokens.last ?? "")
+                let effectiveGiven = !givenFolded.isEmpty
+                    ? givenFolded
+                    : (authorTokens.count > 1 ? authorTokens.dropLast().joined(separator: " ") : "")
+
+                // Case 1: "Beriko, S" -> "Scarlet Beriko", "Rowling, J K" -> "Joanne K. Rowling"
+                if !effectiveLast.isEmpty && prefixLast == effectiveLast && !effectiveGiven.isEmpty {
+                    let pTokens = prefixFirst.split(whereSeparator: { $0.isWhitespace || $0 == "." }).map(String.init)
+                    let gTokens = effectiveGiven.split(whereSeparator: { $0.isWhitespace || $0 == "." }).map(String.init)
+                    if !pTokens.isEmpty && pTokens.count <= gTokens.count &&
+                        zip(pTokens, gTokens).allSatisfy({ $0.1.hasPrefix($0.0) }) {
+                        return rest
+                    }
+                }
+
+                // Case 2: Single-word pseudonym split as "Yoshi, T" for "Toriyoshi"
+                if authorTokens.count == 1 && prefixLast.count >= 3 {
+                    let compactFirst = String(prefixFirst.filter(\.isLetter))
+                    if (1...3).contains(compactFirst.count) &&
+                        foldedName.hasPrefix(compactFirst) &&
+                        foldedName.hasSuffix(prefixLast) {
+                        return rest
+                    }
+                }
+            }
+        }
+
+        return title
+    }
+
+    private static func foldForAuthorMatch(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "de_DE"))
+            .replacingOccurrences(of: ".", with: "")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private static func extractJPCDlValue(label: String, in html: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: label)
+        let pattern = "<dt[^>]*>(?:<[^>]+>|\\s)*\(escaped):?(?:</[^>]+>|\\s)*</dt>\\s*<dd[^>]*>([\\s\\S]*?)</dd>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let ns = html as NSString
+        guard let match = regex.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+        let raw = ns.substring(with: match.range(at: 1))
+        let stripped = raw
+            .replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return stripped.isEmpty ? nil : stripped
     }
 
     // MARK: - International JSON Parsers (openBD JP, Libris SE, BN PL)

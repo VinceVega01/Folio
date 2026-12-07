@@ -175,6 +175,11 @@ public final class SynopsisLookupService {
             return fromOEVK
         }
 
+        // 1d. Query JPC book-trade catalog for Klappentext
+        if !cleanISBN.isEmpty, let fromJPC = await fetchFromJPC(isbn: cleanISBN), fromJPC.count >= 30 {
+            return fromJPC
+        }
+
         // 2. Apple Books Search API (often has rich German/English back-cover blurbs)
         if let fromApple = await fetchFromAppleBooks(title: title, author: author, language: language),
            fromApple.count >= 30 {
@@ -250,6 +255,27 @@ public final class SynopsisLookupService {
                 return nil
             }
             if let meta = DNBParser.parse(xmlData: data, isbn: isbn, sourceName: "ÖVK (ÖB)"),
+               !meta.synopsis.isEmpty {
+                return meta.synopsis
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchFromJPC(isbn: String) async -> String? {
+        guard let url = URL(string: "https://www.jpc.de/s/\(isbn)") else {
+            return nil
+        }
+        do {
+            let (data, response) = try await session.data(from: url)
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                return nil
+            }
+            if let meta = ISBNLookupService.parseJPC(html: html, isbn: isbn),
                !meta.synopsis.isEmpty {
                 return meta.synopsis
             }

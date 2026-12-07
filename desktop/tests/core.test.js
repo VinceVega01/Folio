@@ -462,3 +462,84 @@ test('metadataService detects ISBN regions, falls back to 008 language, and pars
   assert.equal(pl.language, 'Polnisch');
   assert.equal(pl.bookType, 'fantasy_scifi');
 });
+
+test('JPC parser handles author prefixes, HTML fallback fields, GTIN guard, and DACH routing', () => {
+  const html1 = `
+    <html><body>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "gtin": "9783770426973",
+        "image": "https://media1.jpc.de/image/w600/front/0/9783770426973.jpg",
+        "subjectOf": {
+          "@type": "Book",
+          "name": "Yoshi, T: Wenn ich deine Stimme höre... 01",
+          "datePublished": "2020-07-02T21:36:43+02:00",
+          "keywords": [
+            { "code": "Manga", "text": null },
+            { "code": "MANG2540", "text": "Manga / Erotik - Hentai, Yaoi, Yuri" }
+          ],
+          "author": [{ "@type": "Person", "name": "Toriyoshi", "familyName": "Toriyoshi" }],
+          "translationOfWork": "Aitsu no Koe wo Kiku Dake de",
+          "numberOfPages": 0,
+          "publisher": { "@type": "Organization", "name": "Egmont Manga" }
+        }
+      }
+      </script>
+      <div><h3>Klappentext</h3><p>Tatsumi fährt total auf die Stimme eines bekannten Synchronsprechers ab. Da seine Schwester Kontakte hat, steht er plötzlich vor ihm.</p></div>
+    </body></html>
+  `;
+  const r1 = metadataService.parseJPC(html1, '9783770426973');
+  assert.ok(r1);
+  assert.equal(r1.title, 'Wenn ich deine Stimme höre... 01');
+  assert.equal(r1.seriesName, 'Wenn ich deine Stimme höre...');
+  assert.equal(r1.volumeNumber, 1);
+  assert.equal(r1.authors, 'Toriyoshi');
+  assert.equal(r1.publisher, 'Egmont Manga');
+  assert.equal(r1.publishedYear, '2020');
+  assert.equal(r1.originalTitle, 'Aitsu no Koe wo Kiku Dake de');
+  assert.equal(r1.language, 'Deutsch');
+  assert.equal(r1.bookType, 'manga');
+  assert.equal(r1.pageCount, null);
+  assert.ok(r1.synopsis.includes('Tatsumi'));
+  assert.equal(r1.source, 'JPC (Buchhandel)');
+
+  const html3 = `
+    <script type="application/ld+json">
+    {
+      "@type": "Product",
+      "gtin": "9783770458189",
+      "subjectOf": {
+        "@type": "Book",
+        "name": "Beriko, S: Jealousy 01",
+        "datePublished": "2019-05-02",
+        "author": [{ "@type": "Person", "name": "Scarlet Beriko", "givenName": "Scarlet", "familyName": "Beriko" }],
+        "numberOfPages": 0,
+        "publisher": { "@type": "Organization", "name": "Egmont Manga" }
+      }
+    }
+    </script>
+    <dl><dt>Sprache:</dt><dd>Deutsch</dd><dt>Umfang:</dt><dd>224 Seiten</dd></dl>
+  `;
+  const r3 = metadataService.parseJPC(html3, '9783770458189');
+  assert.equal(r3.title, 'Jealousy 01');
+  assert.equal(r3.seriesName, 'Jealousy');
+  assert.equal(r3.volumeNumber, 1);
+  assert.equal(r3.pageCount, 224);
+
+  // Non-author colons preserved
+  const sampleAuthor = [{ name: 'Hajime Isayama', givenName: 'Hajime', familyName: 'Isayama' }];
+  assert.equal(metadataService.stripJPCAuthorPrefix('We Never Learn: 01', sampleAuthor), 'We Never Learn: 01');
+  assert.equal(metadataService.stripJPCAuthorPrefix('Re:Zero 1', sampleAuthor), 'Re:Zero 1');
+  assert.equal(metadataService.stripJPCAuthorPrefix('Attack on Titan: Before the Fall 1', sampleAuthor), 'Attack on Titan: Before the Fall 1');
+
+  // GTIN mismatch rejected
+  assert.equal(metadataService.parseJPC(html1, '9783770499999'), null);
+
+  // DACH wave routing includes jpc
+  const dachWaves = metadataService.catalogWavesForRegion('dach');
+  assert.deepEqual(dachWaves[0], ['dnb']);
+  assert.deepEqual(dachWaves[1], ['oevk']);
+  assert.ok(dachWaves[3].includes('jpc'));
+});

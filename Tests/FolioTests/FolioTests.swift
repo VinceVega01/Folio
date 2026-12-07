@@ -1669,4 +1669,150 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(pl?.bookType, .fantasySciFi)
         XCTAssertEqual(pl?.source, "BN (PL)")
     }
+
+    func testJPCParserAndAuthorPrefixStripping() {
+        // 1. 9783770426973: Pseudonym split as "Yoshi, T: ...", numberOfPages=0, Klappentext
+        let html1 = """
+        <!DOCTYPE html><html><head>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "Product",
+          "name": "Yoshi, T: Wenn ich deine Stimme höre... 01",
+          "gtin": "9783770426973",
+          "category": "Buch",
+          "image": "https://media1.jpc.de/image/w600/front/0/9783770426973.jpg",
+          "subjectOf": {
+            "@type": "Book",
+            "name": "Yoshi, T: Wenn ich deine Stimme höre... 01",
+            "image": "https://media1.jpc.de/image/w600/front/0/9783770426973.jpg",
+            "datePublished": "2020-07-02T21:36:43+02:00",
+            "keywords": [
+              {"code": "Boys Love", "text": null},
+              {"code": "Manga", "text": null},
+              {"code": "MANG2540", "text": "Manga / Erotik - Hentai, Yaoi, Yuri"}
+            ],
+            "author": [{"@type": "Person", "name": "Toriyoshi", "familyName": "Toriyoshi"}],
+            "translationOfWork": "Aitsu no Koe wo Kiku Dake de",
+            "numberOfPages": 0,
+            "publisher": {"@type": "Organization", "name": "Egmont Manga"}
+          }
+        }
+        </script>
+        </head><body>
+        <dl><dt>Verlag:</dt><dd>Egmont Manga, 07/2020</dd></dl>
+        <div><h3>Klappentext</h3><p>Tatsumi fährt total auf die Stimme eines bekannten Synchronsprechers ab. Da seine Schwester Kontakte in die Branche hat, steht er plötzlich vor ihm.</p></div>
+        </body></html>
+        """
+        let res1 = ISBNLookupService.parseJPC(html: html1, isbn: "9783770426973")
+        XCTAssertNotNil(res1)
+        XCTAssertEqual(res1?.title, "Wenn ich deine Stimme höre... 01")
+        XCTAssertEqual(res1?.seriesName, "Wenn ich deine Stimme höre...")
+        XCTAssertEqual(res1?.volumeNumber, 1.0)
+        XCTAssertEqual(res1?.authors, "Toriyoshi")
+        XCTAssertEqual(res1?.publisher, "Egmont Manga")
+        XCTAssertEqual(res1?.publishedYear, "2020")
+        XCTAssertEqual(res1?.originalTitle, "Aitsu no Koe wo Kiku Dake de")
+        XCTAssertEqual(res1?.language, "Deutsch")
+        XCTAssertEqual(res1?.bookType, .manga)
+        XCTAssertNil(res1?.pageCount)
+        XCTAssertTrue(res1?.synopsis.contains("Tatsumi fährt total auf die Stimme") ?? false)
+        XCTAssertEqual(res1?.source, "JPC (Buchhandel)")
+
+        // 2. 9783770426980: Full author prefix "Toriyoshi: ...", empty keywords
+        let html2 = """
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "Product",
+          "gtin": "9783770426980",
+          "subjectOf": {
+            "@type": "Book",
+            "name": "Toriyoshi: Wenn ich deine Stimme höre 02",
+            "datePublished": "2020-09-03T21:36:59+02:00",
+            "keywords": [],
+            "author": [{"@type": "Person", "name": "Toriyoshi", "familyName": "Toriyoshi"}],
+            "numberOfPages": 0,
+            "publisher": {"@type": "Organization", "name": "Egmont Manga"}
+          }
+        }
+        </script>
+        """
+        let res2 = ISBNLookupService.parseJPC(html: html2, isbn: "9783770426980")
+        XCTAssertEqual(res2?.title, "Wenn ich deine Stimme höre 02")
+        XCTAssertEqual(res2?.volumeNumber, 2.0)
+        XCTAssertEqual(res2?.bookType, .manga)
+        XCTAssertEqual(
+            VolumeParser.seriesKey(for: res1?.seriesName ?? ""),
+            VolumeParser.seriesKey(for: res2?.seriesName ?? "")
+        )
+
+        // 3. 9783770458189: "Beriko, S: Jealousy 01" with givenName/familyName
+        let html3 = """
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "Product",
+          "gtin": "9783770458189",
+          "subjectOf": {
+            "@type": "Book",
+            "name": "Beriko, S: Jealousy 01",
+            "datePublished": "2019-05-02T21:37:00+02:00",
+            "author": [{"@type": "Person", "name": "Scarlet Beriko", "givenName": "Scarlet", "familyName": "Beriko"}],
+            "numberOfPages": 0,
+            "publisher": {"@type": "Organization", "name": "Egmont Manga"}
+          }
+        }
+        </script>
+        """
+        let res3 = ISBNLookupService.parseJPC(html: html3, isbn: "9783770458189")
+        XCTAssertEqual(res3?.title, "Jealousy 01")
+        XCTAssertEqual(res3?.seriesName, "Jealousy")
+        XCTAssertEqual(res3?.volumeNumber, 1.0)
+        XCTAssertEqual(res3?.authors, "Scarlet Beriko")
+
+        // 4. Non-author colon preservation
+        let sampleAuthor = [(name: "Hajime Isayama", givenName: "Hajime", familyName: "Isayama")]
+        XCTAssertEqual(ISBNLookupService.stripJPCAuthorPrefix("We Never Learn: 01", authors: sampleAuthor), "We Never Learn: 01")
+        XCTAssertEqual(ISBNLookupService.stripJPCAuthorPrefix("Re:Zero 1", authors: sampleAuthor), "Re:Zero 1")
+        XCTAssertEqual(ISBNLookupService.stripJPCAuthorPrefix("Attack on Titan: Before the Fall 1", authors: sampleAuthor), "Attack on Titan: Before the Fall 1")
+
+        // 5. HTML Sprache & Umfang extraction
+        let htmlEN = """
+        <script type="application/ld+json">
+        {
+          "@type": "Product",
+          "gtin": "9780451524935",
+          "subjectOf": {
+            "@type": "Book",
+            "name": "Orwell, G: 1984",
+            "datePublished": "1990-12-15T21:38:07+01:00",
+            "author": [{"@type": "Person", "name": "George Orwell", "givenName": "George", "familyName": "Orwell"}],
+            "numberOfPages": 0,
+            "publisher": {"@type": "Organization", "name": "Penguin LLC US"}
+          }
+        }
+        </script>
+        <dl><dt>Sprache:</dt><dd>Englisch</dd><dt>Umfang:</dt><dd>352 Seiten</dd></dl>
+        """
+        let resEN = ISBNLookupService.parseJPC(html: htmlEN, isbn: "9780451524935")
+        XCTAssertEqual(resEN?.title, "1984")
+        XCTAssertEqual(resEN?.language, "Englisch")
+        XCTAssertEqual(resEN?.pageCount, 352)
+
+        // 6. GTIN mismatch & non-Book rejection
+        XCTAssertNil(ISBNLookupService.parseJPC(html: html1, isbn: "9783770499999"))
+        let musicHTML = """
+        <script type="application/ld+json">
+        {"@type": "Product", "gtin": "9783770426973", "subjectOf": {"@type": "MusicAlbum", "name": "Test"}}
+        </script>
+        """
+        XCTAssertNil(ISBNLookupService.parseJPC(html: musicHTML, isbn: "9783770426973"))
+
+        // 7. Routing wave includes .jpc after .dnb and .oevk
+        let dachWaves = ISBNRegion.dach.catalogWaves
+        XCTAssertEqual(dachWaves[0], [.dnb])
+        XCTAssertEqual(dachWaves[1], [.oevk])
+        XCTAssertTrue(dachWaves[3].contains(.jpc))
+    }
 }
