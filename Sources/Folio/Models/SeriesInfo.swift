@@ -114,6 +114,10 @@ public struct SeriesGroup: Identifiable, Hashable {
     public var representativeCoverBook: Book? {
         books.first(where: { !$0.coverFilename.isEmpty || !$0.coverURL.isEmpty }) ?? books.first
     }
+
+    public var latestAddedAt: Date {
+        books.map(\.addedAt).max() ?? .distantPast
+    }
 }
 
 public struct MissingVolumeEntry: Identifiable, Hashable {

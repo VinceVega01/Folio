@@ -24,8 +24,21 @@ window.FolioViewsBooks = (() => {
 
     const bar = document.createElement('div');
     bar.className = 'filter-bar';
+    const sorting = window.FolioSorting;
+    const currentSort = sorting.normalizeBookSortOption(state.settings.sortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.sortDirection,
+      sorting.defaultDirectionForBookSort(currentSort)
+    );
+    const dirArrow = currentDir === 'asc' ? '↑' : '↓';
+    const dirHelp = `Reihenfolge: ${sorting.directionLabelForBookSort(currentSort, currentDir)} — Klicken zum Umkehren`;
+
     bar.innerHTML = `
       <input type="text" id="filter-title" placeholder="Titel / Reihe filtern …" value="${escapeHtml(f.title)}" style="width:170px">
+      <select id="filter-sort" title="Sortierung" style="max-width:175px">
+        ${sorting.BOOK_SORT_OPTIONS.map((o) => `<option value="${o.id}" ${currentSort === o.id ? 'selected' : ''}>⇅ ${escapeHtml(o.label)}</option>`).join('')}
+      </select>
+      <button class="btn small" id="btn-sort-dir" title="${escapeHtml(dirHelp)}" style="min-width:30px;font-weight:700">${dirArrow}</button>
       <select id="filter-author" style="max-width:170px">
         <option value="">Alle Autoren</option>
         ${authors.map((a) => `<option value="${escapeHtml(a)}" ${f.author === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
@@ -44,6 +57,12 @@ window.FolioViewsBooks = (() => {
     bar.querySelector('#filter-title').addEventListener('input', (e) => {
       state.filters.title = e.target.value;
       window.FolioApp.renderContent();
+    });
+    bar.querySelector('#filter-sort').addEventListener('change', (e) => {
+      window.FolioApp.selectBookSort(e.target.value);
+    });
+    bar.querySelector('#btn-sort-dir').addEventListener('click', () => {
+      window.FolioApp.toggleBookSortDirection();
     });
     bar.querySelector('#filter-author').addEventListener('change', (e) => {
       state.filters.author = e.target.value;

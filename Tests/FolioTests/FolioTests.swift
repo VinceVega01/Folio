@@ -1815,4 +1815,230 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(dachWaves[1], [.oevk])
         XCTAssertTrue(dachWaves[3].contains(.jpc))
     }
+
+    func testBookSorterAllOptionsDirectionsAndEmptyHandling() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let b1 = Book(
+            isbn: "9780000000001",
+            title: "Alpha Band 2",
+            authors: "Zoe Autor",
+            publisher: "Tokyopop",
+            publishedYear: "2022",
+            language: "Englisch",
+            pageCount: 220,
+            bookType: .manga,
+            seriesName: "Alpha",
+            volumeNumber: 2,
+            quantity: 1,
+            isFavorite: false,
+            addedAt: now.addingTimeInterval(100),
+            updatedAt: now.addingTimeInterval(300)
+        )
+        let b2 = Book(
+            isbn: "9780000000002",
+            title: "Alpha Band 1",
+            authors: "Anna Autor",
+            publisher: "Carlsen",
+            publishedYear: "2018",
+            language: "Deutsch",
+            pageCount: 180,
+            bookType: .roman,
+            seriesName: "Alpha",
+            volumeNumber: 1,
+            quantity: 3,
+            isFavorite: true,
+            addedAt: now.addingTimeInterval(300),
+            updatedAt: now.addingTimeInterval(100)
+        )
+        let b3 = Book(
+            isbn: "9780000000003",
+            title: "Beta Einzelband",
+            authors: "",
+            publisher: "",
+            publishedYear: "",
+            language: "",
+            pageCount: nil,
+            bookType: .sachbuch,
+            seriesName: "",
+            volumeNumber: nil,
+            quantity: 2,
+            isFavorite: true,
+            addedAt: now.addingTimeInterval(200),
+            updatedAt: now.addingTimeInterval(200)
+        )
+        let sample = [b1, b2, b3]
+        let catLookup = Dictionary(uniqueKeysWithValues: BookCategory.allBuiltIns.map { ($0.id, $0) })
+
+        // 1. Series & Volume (asc & desc)
+        let sAsc = BookSorter.sort(sample, by: .seriesAndVolume, direction: .ascending, categoryLookup: catLookup)
+        XCTAssertEqual(sAsc.map(\.title), ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"])
+        let sDesc = BookSorter.sort(sample, by: .seriesAndVolume, direction: .descending, categoryLookup: catLookup)
+        XCTAssertEqual(sDesc.map(\.title), ["Beta Einzelband", "Alpha Band 2", "Alpha Band 1"])
+
+        // 2. Title (asc & desc)
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .title, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .title, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Beta Einzelband", "Alpha Band 2", "Alpha Band 1"]
+        )
+
+        // 3. Author (empty sinks to bottom in BOTH directions)
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .author, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .author, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+
+        // 4. AddedAt & UpdatedAt
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .addedAt, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Beta Einzelband", "Alpha Band 2"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .addedAt, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Beta Einzelband", "Alpha Band 1"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .updatedAt, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Beta Einzelband", "Alpha Band 1"]
+        )
+
+        // 5. PublishedYear (empty sinks to bottom in BOTH directions)
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .publishedYear, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .publishedYear, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"]
+        )
+
+        // 6. Publisher (empty sinks to bottom in BOTH directions)
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .publisher, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .publisher, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+
+        // 7. PageCount (nil sinks to bottom in BOTH directions)
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .pageCount, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .pageCount, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Alpha Band 2", "Beta Einzelband"]
+        )
+
+        // 8. Favorites (descending = favorites first, ascending = favorites last)
+        let favDesc = BookSorter.sort(sample, by: .favorites, direction: .descending, categoryLookup: catLookup)
+        XCTAssertEqual(favDesc.map(\.title), ["Alpha Band 1", "Beta Einzelband", "Alpha Band 2"])
+        let favAsc = BookSorter.sort(sample, by: .favorites, direction: .ascending, categoryLookup: catLookup)
+        XCTAssertEqual(favAsc.map(\.title), ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"])
+
+        // 9. Category, Quantity, Language
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .category, direction: .ascending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .quantity, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 1", "Beta Einzelband", "Alpha Band 2"]
+        )
+        XCTAssertEqual(
+            BookSorter.sort(sample, by: .language, direction: .descending, categoryLookup: catLookup).map(\.title),
+            ["Alpha Band 2", "Alpha Band 1", "Beta Einzelband"]
+        )
+
+        // 10. Legacy stored raw value migration
+        XCTAssertEqual(BookSortOption.fromStored("Titel (A–Z)"), .title)
+        XCTAssertEqual(BookSortOption.fromStored("Autor (A–Z)"), .author)
+        XCTAssertEqual(BookSortOption.fromStored("Zuletzt gescannt"), .addedAt)
+        XCTAssertEqual(BookSortOption.fromStored("Buchtyp"), .category)
+        XCTAssertEqual(BookSortOption.fromStored("Erscheinungsjahr"), .publishedYear)
+        XCTAssertEqual(BookSortOption.fromStored("Reihe & Band"), .seriesAndVolume)
+    }
+
+    func testSeriesSorterAllOptionsAndDirections() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let gA = SeriesGroup(
+            key: "alpha",
+            name: "Alpha",
+            books: [
+                Book(isbn: "1", title: "Alpha 1", authors: "Zara", bookType: .roman, seriesName: "Alpha", volumeNumber: 1, addedAt: now.addingTimeInterval(50)),
+                Book(isbn: "2", title: "Alpha 3", authors: "Zara", bookType: .roman, seriesName: "Alpha", volumeNumber: 3, addedAt: now.addingTimeInterval(300))
+            ],
+            dominantCategoryID: BookType.roman.rawValue,
+            dominantType: .roman,
+            primaryAuthor: "Zara",
+            expectedTotalVolumes: 4,
+            isCompletedSeries: false,
+            ownedVolumeNumbers: [1, 3],
+            missingInRange: [2],
+            missingAfterHighest: [4],
+            slots: [],
+            unnumberedBooks: [],
+            specialVolumes: []
+        )
+        let gB = SeriesGroup(
+            key: "beta",
+            name: "Beta",
+            books: [
+                Book(isbn: "3", title: "Beta 1", authors: "Alex", bookType: .manga, seriesName: "Beta", volumeNumber: 1, addedAt: now.addingTimeInterval(100)),
+                Book(isbn: "4", title: "Beta 2", authors: "Alex", bookType: .manga, seriesName: "Beta", volumeNumber: 2, addedAt: now.addingTimeInterval(150)),
+                Book(isbn: "5", title: "Beta 3", authors: "Alex", bookType: .manga, seriesName: "Beta", volumeNumber: 3, addedAt: now.addingTimeInterval(200))
+            ],
+            dominantCategoryID: BookType.manga.rawValue,
+            dominantType: .manga,
+            primaryAuthor: "Alex",
+            expectedTotalVolumes: 3,
+            isCompletedSeries: true,
+            ownedVolumeNumbers: [1, 2, 3],
+            missingInRange: [],
+            missingAfterHighest: [],
+            slots: [],
+            unnumberedBooks: [],
+            specialVolumes: []
+        )
+        let gC = SeriesGroup(
+            key: "gamma",
+            name: "Gamma",
+            books: [
+                Book(isbn: "6", title: "Gamma 1", authors: "", bookType: .comic, seriesName: "Gamma", volumeNumber: 1, addedAt: now.addingTimeInterval(400))
+            ],
+            dominantCategoryID: BookType.comic.rawValue,
+            dominantType: .comic,
+            primaryAuthor: "",
+            expectedTotalVolumes: 5,
+            isCompletedSeries: false,
+            ownedVolumeNumbers: [1],
+            missingInRange: [],
+            missingAfterHighest: [2, 3, 4, 5],
+            slots: [],
+            unnumberedBooks: [],
+            specialVolumes: []
+        )
+        let groups = [gB, gC, gA]
+        let catLookup = Dictionary(uniqueKeysWithValues: BookCategory.allBuiltIns.map { ($0.id, $0) })
+
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .name, direction: .ascending, categoryLookup: catLookup).map(\.name), ["Alpha", "Beta", "Gamma"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .name, direction: .descending, categoryLookup: catLookup).map(\.name), ["Gamma", "Beta", "Alpha"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .ownedCount, direction: .descending, categoryLookup: catLookup).map(\.name), ["Beta", "Alpha", "Gamma"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .missingCount, direction: .descending, categoryLookup: catLookup).map(\.name), ["Gamma", "Alpha", "Beta"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .completion, direction: .descending, categoryLookup: catLookup).map(\.name), ["Beta", "Alpha", "Gamma"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .recentlyAdded, direction: .descending, categoryLookup: catLookup).map(\.name), ["Gamma", "Alpha", "Beta"])
+        // Author: empty primaryAuthor ("Gamma") always stays at bottom in both directions
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .author, direction: .ascending, categoryLookup: catLookup).map(\.name), ["Beta", "Alpha", "Gamma"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .author, direction: .descending, categoryLookup: catLookup).map(\.name), ["Alpha", "Beta", "Gamma"])
+        XCTAssertEqual(SeriesSorter.sort(groups, by: .category, direction: .ascending, categoryLookup: catLookup).map(\.name), ["Gamma", "Beta", "Alpha"])
+    }
 }

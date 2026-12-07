@@ -543,3 +543,109 @@ test('JPC parser handles author prefixes, HTML fallback fields, GTIN guard, and 
   assert.deepEqual(dachWaves[1], ['oevk']);
   assert.ok(dachWaves[3].includes('jpc'));
 });
+
+test('sorting supports all 12 book options, all 7 series options, directions, empty sink, and legacy names', () => {
+  const sorting = require('../src/renderer/sorting');
+  const catMap = {
+    manga: { id: 'manga', name: 'Manga' },
+    roman: { id: 'roman', name: 'Roman' },
+    sachbuch: { id: 'sachbuch', name: 'Sachbuch & Ratgeber' },
+    comic: { id: 'comic', name: 'Comic & Graphic Novel' }
+  };
+
+  const books = [
+    {
+      id: 'b1',
+      title: 'Alpha Band 2',
+      authors: 'Zoe Autor',
+      publisher: 'Tokyopop',
+      publishedYear: '2022',
+      language: 'Englisch',
+      pageCount: 220,
+      categoryID: 'manga',
+      seriesName: 'Alpha',
+      volumeNumber: 2,
+      quantity: 1,
+      isFavorite: false,
+      addedAt: '2026-01-01T10:00:00Z',
+      updatedAt: '2026-01-03T10:00:00Z'
+    },
+    {
+      id: 'b2',
+      title: 'Alpha Band 1',
+      authors: 'Anna Autor',
+      publisher: 'Carlsen',
+      publishedYear: '2018',
+      language: 'Deutsch',
+      pageCount: 180,
+      categoryID: 'roman',
+      seriesName: 'Alpha',
+      volumeNumber: 1,
+      quantity: 3,
+      isFavorite: true,
+      addedAt: '2026-01-03T10:00:00Z',
+      updatedAt: '2026-01-01T10:00:00Z'
+    },
+    {
+      id: 'b3',
+      title: 'Beta Einzelband',
+      authors: '',
+      publisher: '',
+      publishedYear: '',
+      language: '',
+      pageCount: null,
+      categoryID: 'sachbuch',
+      seriesName: '',
+      volumeNumber: null,
+      quantity: 2,
+      isFavorite: true,
+      addedAt: '2026-01-02T10:00:00Z',
+      updatedAt: '2026-01-02T10:00:00Z'
+    }
+  ];
+
+  assert.deepEqual(sorting.sortBooks(books, 'seriesAndVolume', 'asc', catMap).map((b) => b.id), ['b2', 'b1', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'seriesAndVolume', 'desc', catMap).map((b) => b.id), ['b3', 'b1', 'b2']);
+  assert.deepEqual(sorting.sortBooks(books, 'title', 'desc', catMap).map((b) => b.id), ['b3', 'b1', 'b2']);
+  assert.deepEqual(sorting.sortBooks(books, 'author', 'asc', catMap).map((b) => b.id), ['b2', 'b1', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'author', 'desc', catMap).map((b) => b.id), ['b1', 'b2', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'addedAt', 'desc', catMap).map((b) => b.id), ['b2', 'b3', 'b1']);
+  assert.deepEqual(sorting.sortBooks(books, 'updatedAt', 'desc', catMap).map((b) => b.id), ['b1', 'b3', 'b2']);
+  assert.deepEqual(sorting.sortBooks(books, 'publishedYear', 'asc', catMap).map((b) => b.id), ['b2', 'b1', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'publisher', 'desc', catMap).map((b) => b.id), ['b1', 'b2', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'pageCount', 'asc', catMap).map((b) => b.id), ['b2', 'b1', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'favorites', 'desc', catMap).map((b) => b.id), ['b2', 'b3', 'b1']);
+  assert.deepEqual(sorting.sortBooks(books, 'category', 'asc', catMap).map((b) => b.id), ['b1', 'b2', 'b3']);
+  assert.deepEqual(sorting.sortBooks(books, 'quantity', 'desc', catMap).map((b) => b.id), ['b2', 'b3', 'b1']);
+  assert.deepEqual(sorting.sortBooks(books, 'language', 'desc', catMap).map((b) => b.id), ['b1', 'b2', 'b3']);
+
+  // Legacy normalization
+  assert.equal(sorting.normalizeBookSortOption('titleAsc'), 'title');
+  assert.equal(sorting.normalizeBookSortOption('addedDesc'), 'addedAt');
+  assert.equal(sorting.normalizeBookSortOption('Titel (A–Z)'), 'title');
+
+  // Series sorting
+  const seriesGroups = [
+    {
+      id: 'beta', name: 'Beta', ownedVolumes: [1, 2, 3], books: [{ addedAt: '2026-01-01T00:00:00Z' }],
+      allMissingVolumes: [], missingGapVolumes: [], completionRatio: 1.0, primaryAuthor: 'Alex', dominantCategoryID: 'manga'
+    },
+    {
+      id: 'gamma', name: 'Gamma', ownedVolumes: [1], books: [{ addedAt: '2026-01-05T00:00:00Z' }],
+      allMissingVolumes: [2, 3, 4, 5], missingGapVolumes: [], completionRatio: 0.2, primaryAuthor: '', dominantCategoryID: 'comic'
+    },
+    {
+      id: 'alpha', name: 'Alpha', ownedVolumes: [1, 3], books: [{ addedAt: '2026-01-03T00:00:00Z' }],
+      allMissingVolumes: [2, 4], missingGapVolumes: [2], completionRatio: 0.5, primaryAuthor: 'Zara', dominantCategoryID: 'roman'
+    }
+  ];
+
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'name', 'asc', catMap).map((g) => g.name), ['Alpha', 'Beta', 'Gamma']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'ownedCount', 'desc', catMap).map((g) => g.name), ['Beta', 'Alpha', 'Gamma']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'missingCount', 'desc', catMap).map((g) => g.name), ['Gamma', 'Alpha', 'Beta']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'completion', 'desc', catMap).map((g) => g.name), ['Beta', 'Alpha', 'Gamma']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'recentlyAdded', 'desc', catMap).map((g) => g.name), ['Gamma', 'Alpha', 'Beta']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'author', 'asc', catMap).map((g) => g.name), ['Beta', 'Alpha', 'Gamma']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'author', 'desc', catMap).map((g) => g.name), ['Alpha', 'Beta', 'Gamma']);
+  assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'category', 'asc', catMap).map((g) => g.name), ['Gamma', 'Beta', 'Alpha']);
+});

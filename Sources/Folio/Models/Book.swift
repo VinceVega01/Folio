@@ -215,15 +215,165 @@ public enum LookupStatus: String, Codable, CaseIterable {
     }
 }
 
-public enum BookSortOption: String, CaseIterable, Identifiable {
-    case seriesAndVolume = "Reihe & Band"
-    case titleAsc = "Titel (A–Z)"
-    case authorAsc = "Autor (A–Z)"
-    case addedDesc = "Zuletzt gescannt"
-    case typeAsc = "Buchtyp"
-    case yearDesc = "Erscheinungsjahr"
+public enum SortDirection: String, CaseIterable, Identifiable, Codable, Sendable {
+    case ascending = "asc"
+    case descending = "desc"
 
     public var id: String { rawValue }
+
+    public var toggled: SortDirection {
+        self == .ascending ? .descending : .ascending
+    }
+
+    public var symbolName: String {
+        self == .ascending ? "arrow.up" : "arrow.down"
+    }
+}
+
+public enum BookSortOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case seriesAndVolume = "seriesAndVolume"
+    case title = "title"
+    case author = "author"
+    case addedAt = "addedAt"
+    case updatedAt = "updatedAt"
+    case publishedYear = "publishedYear"
+    case publisher = "publisher"
+    case pageCount = "pageCount"
+    case favorites = "favorites"
+    case category = "category"
+    case quantity = "quantity"
+    case language = "language"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .seriesAndVolume: return "Reihe & Band"
+        case .title: return "Titel"
+        case .author: return "Autor"
+        case .addedAt: return "Zuletzt hinzugefügt"
+        case .updatedAt: return "Zuletzt bearbeitet"
+        case .publishedYear: return "Erscheinungsjahr"
+        case .publisher: return "Verlag"
+        case .pageCount: return "Seitenanzahl"
+        case .favorites: return "Favoriten"
+        case .category: return "Buchtyp / Kategorie"
+        case .quantity: return "Exemplare"
+        case .language: return "Sprache"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .seriesAndVolume: return "books.vertical"
+        case .title: return "textformat.abc"
+        case .author: return "person"
+        case .addedAt: return "clock"
+        case .updatedAt: return "pencil.circle"
+        case .publishedYear: return "calendar"
+        case .publisher: return "building.2"
+        case .pageCount: return "doc.text"
+        case .favorites: return "star.fill"
+        case .category: return "tag"
+        case .quantity: return "square.stack.3d.up"
+        case .language: return "globe"
+        }
+    }
+
+    public var defaultDirection: SortDirection {
+        switch self {
+        case .seriesAndVolume, .title, .author, .publisher, .category, .language:
+            return .ascending
+        case .addedAt, .updatedAt, .publishedYear, .pageCount, .favorites, .quantity:
+            return .descending
+        }
+    }
+
+    public func directionLabel(for direction: SortDirection) -> String {
+        switch self {
+        case .seriesAndVolume, .title, .author, .publisher, .category, .language:
+            return direction == .ascending ? "A–Z" : "Z–A"
+        case .addedAt, .updatedAt, .publishedYear:
+            return direction == .descending ? "Neueste zuerst" : "Älteste zuerst"
+        case .pageCount, .quantity:
+            return direction == .descending ? "Meiste zuerst" : "Wenigste zuerst"
+        case .favorites:
+            return direction == .descending ? "Favoriten zuerst" : "Favoriten zuletzt"
+        }
+    }
+
+    public static func fromStored(_ raw: String) -> BookSortOption? {
+        if let direct = BookSortOption(rawValue: raw) {
+            return direct
+        }
+        switch raw {
+        case "Reihe & Band": return .seriesAndVolume
+        case "Titel (A–Z)": return .title
+        case "Autor (A–Z)": return .author
+        case "Zuletzt gescannt": return .addedAt
+        case "Buchtyp": return .category
+        case "Erscheinungsjahr": return .publishedYear
+        default: return nil
+        }
+    }
+}
+
+public enum SeriesSortOption: String, CaseIterable, Identifiable, Codable, Sendable {
+    case name = "name"
+    case ownedCount = "ownedCount"
+    case missingCount = "missingCount"
+    case completion = "completion"
+    case recentlyAdded = "recentlyAdded"
+    case author = "author"
+    case category = "category"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .name: return "Name"
+        case .ownedCount: return "Bände im Besitz"
+        case .missingCount: return "Fehlende Bände"
+        case .completion: return "Vollständigkeit"
+        case .recentlyAdded: return "Zuletzt ergänzt"
+        case .author: return "Autor"
+        case .category: return "Buchtyp / Kategorie"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .name: return "textformat.abc"
+        case .ownedCount: return "books.vertical"
+        case .missingCount: return "exclamationmark.triangle"
+        case .completion: return "chart.pie"
+        case .recentlyAdded: return "clock"
+        case .author: return "person"
+        case .category: return "tag"
+        }
+    }
+
+    public var defaultDirection: SortDirection {
+        switch self {
+        case .name, .author, .category:
+            return .ascending
+        case .ownedCount, .missingCount, .completion, .recentlyAdded:
+            return .descending
+        }
+    }
+
+    public func directionLabel(for direction: SortDirection) -> String {
+        switch self {
+        case .name, .author, .category:
+            return direction == .ascending ? "A–Z" : "Z–A"
+        case .ownedCount, .missingCount:
+            return direction == .descending ? "Meiste zuerst" : "Wenigste zuerst"
+        case .completion:
+            return direction == .descending ? "Höchste zuerst" : "Niedrigste zuerst"
+        case .recentlyAdded:
+            return direction == .descending ? "Neueste zuerst" : "Älteste zuerst"
+        }
+    }
 }
 
 public enum ViewDisplayMode: String, CaseIterable {

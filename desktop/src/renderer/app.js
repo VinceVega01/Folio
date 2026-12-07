@@ -22,6 +22,7 @@ window.FolioApp = (() => {
     constants: {},
     activeNav: 'all',
     searchQuery: '',
+    seriesOnlyWithGaps: false,
     selectedBookIds: new Set(),
     lastClickedBookId: null,
     filters: {
@@ -124,7 +125,6 @@ window.FolioApp = (() => {
     armBtn.classList.toggle('armed', armed);
     document.getElementById('arm-label').textContent = armed ? 'Scanner aktiv' : 'Scanner pausiert';
 
-    document.getElementById('sort-select').value = state.settings.sortOption || 'seriesAndVolume';
     const mode = state.settings.displayMode || 'grid';
     document.querySelectorAll('#view-mode-toggle button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
@@ -304,27 +304,13 @@ window.FolioApp = (() => {
       return true;
     });
 
-    const sortOpt = state.settings.sortOption || 'seriesAndVolume';
-    return filtered.sort((a, b) => {
-      if (sortOpt === 'titleAsc') return a.title.localeCompare(b.title, 'de');
-      if (sortOpt === 'authorAsc') return (a.authors || '').localeCompare(b.authors || '', 'de');
-      if (sortOpt === 'addedDesc') return Date.parse(b.addedAt) - Date.parse(a.addedAt);
-      if (sortOpt === 'typeAsc') return (a.categoryID || '').localeCompare(b.categoryID || '', 'de');
-      if (sortOpt === 'yearDesc') return (b.publishedYear || '').localeCompare(a.publishedYear || '');
-      // seriesAndVolume
-      const sa = a.seriesName || '';
-      const sb = b.seriesName || '';
-      if (sa && sb) {
-        const cmp = sa.localeCompare(sb, 'de');
-        if (cmp !== 0) return cmp;
-        const va = a.volumeNumber ?? Number.MAX_SAFE_INTEGER;
-        const vb = b.volumeNumber ?? Number.MAX_SAFE_INTEGER;
-        if (va !== vb) return va - vb;
-      } else if (sa !== sb) {
-        return sa ? -1 : 1;
-      }
-      return a.title.localeCompare(b.title, 'de');
-    });
+    const catMap = Object.fromEntries((state.categories || []).map((c) => [c.id, c]));
+    return window.FolioSorting.sortBooks(
+      filtered,
+      state.settings.sortOption,
+      state.settings.sortDirection,
+      catMap
+    );
   }
 
   function renderContent() {
@@ -550,6 +536,62 @@ window.FolioApp = (() => {
     applyTheme();
     renderSidebar();
     renderContent();
+  }
+
+  async function updateSettingsPatch(patch) {
+    const next = { ...state.settings, ...patch };
+    state.settings = await window.folioAPI.saveSettings(next);
+    applyTheme();
+    renderSidebar();
+    renderContent();
+  }
+
+  function selectBookSort(optionId) {
+    const sorting = window.FolioSorting;
+    const norm = sorting.normalizeBookSortOption(optionId);
+    const currentOpt = sorting.normalizeBookSortOption(state.settings.sortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.sortDirection,
+      sorting.defaultDirectionForBookSort(currentOpt)
+    );
+    const nextDir = norm === currentOpt
+      ? (currentDir === 'asc' ? 'desc' : 'asc')
+      : sorting.defaultDirectionForBookSort(norm);
+    return updateSettingsPatch({ sortOption: norm, sortDirection: nextDir });
+  }
+
+  function toggleBookSortDirection() {
+    const sorting = window.FolioSorting;
+    const currentOpt = sorting.normalizeBookSortOption(state.settings.sortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.sortDirection,
+      sorting.defaultDirectionForBookSort(currentOpt)
+    );
+    return updateSettingsPatch({ sortOption: currentOpt, sortDirection: currentDir === 'asc' ? 'desc' : 'asc' });
+  }
+
+  function selectSeriesSort(optionId) {
+    const sorting = window.FolioSorting;
+    const norm = sorting.normalizeSeriesSortOption(optionId);
+    const currentOpt = sorting.normalizeSeriesSortOption(state.settings.seriesSortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.seriesSortDirection,
+      sorting.defaultDirectionForSeriesSort(currentOpt)
+    );
+    const nextDir = norm === currentOpt
+      ? (currentDir === 'asc' ? 'desc' : 'asc')
+      : sorting.defaultDirectionForSeriesSort(norm);
+    return updateSettingsPatch({ seriesSortOption: norm, seriesSortDirection: nextDir });
+  }
+
+  function toggleSeriesSortDirection() {
+    const sorting = window.FolioSorting;
+    const currentOpt = sorting.normalizeSeriesSortOption(state.settings.seriesSortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.seriesSortDirection,
+      sorting.defaultDirectionForSeriesSort(currentOpt)
+    );
+    return updateSettingsPatch({ seriesSortOption: currentOpt, seriesSortDirection: currentDir === 'asc' ? 'desc' : 'asc' });
   }
 
   async function reorderCategory(dragId, targetId) {
@@ -1147,9 +1189,6 @@ window.FolioApp = (() => {
     document.querySelectorAll('#view-mode-toggle button').forEach((btn) => {
       btn.addEventListener('click', () => updateSetting('displayMode', btn.dataset.mode));
     });
-    document.getElementById('sort-select').addEventListener('change', (e) => {
-      updateSetting('sortOption', e.target.value);
-    });
     document.getElementById('btn-export-menu').addEventListener('click', openExportModal);
     document.getElementById('btn-check-updates').addEventListener('click', () => checkUpdates(true));
     document.getElementById('version-pill').addEventListener('click', () => checkUpdates(true));
@@ -1264,6 +1303,10 @@ window.FolioApp = (() => {
     orderMissingVolume,
     copyShoppingList,
     updateSetting,
+    selectBookSort,
+    toggleBookSortDirection,
+    selectSeriesSort,
+    toggleSeriesSortDirection,
     checkUpdates,
     showToast
   };

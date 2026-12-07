@@ -566,6 +566,57 @@ struct BooksView: View {
                         .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                 )
 
+                // Book Sort Menu + Direction Toggle directly in filter bar
+                let isCustomSort = vm.sortOption != .seriesAndVolume || vm.sortDirection != .ascending
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(BookSortOption.allCases) { opt in
+                            Button {
+                                vm.selectBookSort(opt)
+                            } label: {
+                                if vm.sortOption == opt {
+                                    Label(
+                                        "\(opt.displayName) (\(opt.directionLabel(for: vm.sortDirection)))",
+                                        systemImage: "checkmark"
+                                    )
+                                } else {
+                                    Label(opt.displayName, systemImage: opt.symbolName)
+                                }
+                            }
+                        }
+                    } label: {
+                        filterPillLabel(
+                            icon: "arrow.up.arrow.down",
+                            title: vm.sortOption.displayName,
+                            isActive: isCustomSort
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Sortierung wählen (\(vm.sortOption.displayName))")
+
+                    Button {
+                        vm.toggleBookSortDirection()
+                    } label: {
+                        Image(systemName: vm.sortDirection.symbolName)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .frame(width: 24, height: 22)
+                            .background(isCustomSort ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                            .foregroundStyle(isCustomSort ? Color.accentColor : Color.primary)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isCustomSort ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reihenfolge: \(vm.sortOption.directionLabel(for: vm.sortDirection)) — Klicken zum Umkehren")
+                }
+
+                Divider()
+                    .frame(height: 16)
+
                 // Author Menu
                 Menu {
                     Button {

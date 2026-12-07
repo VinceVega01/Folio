@@ -1,8 +1,8 @@
 window.FolioViewsSeries = (() => {
   function renderSeries(container, state) {
     container.innerHTML = '';
-    const groups = state.seriesGroups || [];
-    if (groups.length === 0) {
+    const allGroups = state.seriesGroups || [];
+    if (allGroups.length === 0) {
       container.innerHTML = `
         <div class="empty-state">
           <div style="font-size:38px">📚</div>
@@ -10,6 +10,57 @@ window.FolioViewsSeries = (() => {
           <p>Scanne Bücher einer Reihe ein oder trage einen Reihennamen im Buch-Detail ein.</p>
         </div>
       `;
+      return;
+    }
+
+    const sorting = window.FolioSorting;
+    const catMap = Object.fromEntries((state.categories || []).map((c) => [c.id, c]));
+    const currentSort = sorting.normalizeSeriesSortOption(state.settings.seriesSortOption);
+    const currentDir = sorting.normalizeDirection(
+      state.settings.seriesSortDirection,
+      sorting.defaultDirectionForSeriesSort(currentSort)
+    );
+    const dirArrow = currentDir === 'asc' ? '↑' : '↓';
+    const dirHelp = `Reihenfolge: ${sorting.directionLabelForSeriesSort(currentSort, currentDir)} — Klicken zum Umkehren`;
+    const onlyGaps = Boolean(state.seriesOnlyWithGaps);
+
+    const filtered = allGroups.filter((g) => !onlyGaps || g.hasMissingVolumes);
+    const groups = sorting.sortSeriesGroups(filtered, currentSort, currentDir, catMap);
+
+    const topBar = document.createElement('div');
+    topBar.className = 'filter-bar';
+    topBar.innerHTML = `
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+        <input type="checkbox" id="series-only-gaps" ${onlyGaps ? 'checked' : ''}>
+        Nur Reihen mit fehlenden Bänden
+      </label>
+      <select id="series-sort" title="Reihen sortieren" style="max-width:185px;margin-left:6px">
+        ${sorting.SERIES_SORT_OPTIONS.map((o) => `<option value="${o.id}" ${currentSort === o.id ? 'selected' : ''}>⇅ ${escapeHtml(o.label)}</option>`).join('')}
+      </select>
+      <button class="btn small" id="btn-series-sort-dir" title="${escapeHtml(dirHelp)}" style="min-width:30px;font-weight:700">${dirArrow}</button>
+      <span style="margin-left:auto;font-size:12px;color:var(--text-muted)">${groups.length} von ${allGroups.length} Reihen</span>
+    `;
+    topBar.querySelector('#series-only-gaps').addEventListener('change', (e) => {
+      state.seriesOnlyWithGaps = e.target.checked;
+      window.FolioApp.renderContent();
+    });
+    topBar.querySelector('#series-sort').addEventListener('change', (e) => {
+      window.FolioApp.selectSeriesSort(e.target.value);
+    });
+    topBar.querySelector('#btn-series-sort-dir').addEventListener('click', () => {
+      window.FolioApp.toggleSeriesSortDirection();
+    });
+    container.appendChild(topBar);
+
+    if (groups.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.innerHTML = `
+        <div style="font-size:38px">✅</div>
+        <h3>Keine Reihen mit fehlenden Bänden</h3>
+        <p>Deaktiviere den Filter oben, um alle erfassten Reihen anzuzeigen.</p>
+      `;
+      container.appendChild(empty);
       return;
     }
 

@@ -10,11 +10,75 @@ struct SeriesView: View {
         let groups = vm.filteredSeriesGroups.filter { !onlyWithGaps || $0.hasMissingVolumes }
 
         VStack(spacing: 0) {
-            // Compact filter bar
+            // Compact filter & sort bar
             HStack(spacing: 12) {
                 Toggle("Nur Reihen mit fehlenden Bänden", isOn: $onlyWithGaps)
                     .toggleStyle(.switch)
                     .controlSize(.small)
+
+                Divider()
+                    .frame(height: 16)
+
+                let isCustomSeriesSort = vm.seriesSortOption != .name || vm.seriesSortDirection != .ascending
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(SeriesSortOption.allCases) { opt in
+                            Button {
+                                vm.selectSeriesSort(opt)
+                            } label: {
+                                if vm.seriesSortOption == opt {
+                                    Label(
+                                        "\(opt.displayName) (\(opt.directionLabel(for: vm.seriesSortDirection)))",
+                                        systemImage: "checkmark"
+                                    )
+                                } else {
+                                    Label(opt.displayName, systemImage: opt.symbolName)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(vm.seriesSortOption.displayName)
+                                .font(.system(size: 11.5, weight: isCustomSeriesSort ? .semibold : .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .opacity(0.65)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(isCustomSeriesSort ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                        .foregroundStyle(isCustomSeriesSort ? Color.accentColor : Color.primary)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isCustomSeriesSort ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Reihen sortieren (\(vm.seriesSortOption.displayName))")
+
+                    Button {
+                        vm.toggleSeriesSortDirection()
+                    } label: {
+                        Image(systemName: vm.seriesSortDirection.symbolName)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .frame(width: 24, height: 22)
+                            .background(isCustomSeriesSort ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                            .foregroundStyle(isCustomSeriesSort ? Color.accentColor : Color.primary)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(isCustomSeriesSort ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reihenfolge: \(vm.seriesSortOption.directionLabel(for: vm.seriesSortDirection)) — Klicken zum Umkehren")
+                }
 
                 Spacer()
 

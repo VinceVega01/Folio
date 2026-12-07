@@ -357,3 +357,232 @@ public struct LocalSearchSuggestion: Identifiable, Hashable {
         return words.contains { $0.hasPrefix(prefix) }
     }
 }
+
+public enum BookSorter {
+    public static func sort(
+        _ books: [Book],
+        by option: BookSortOption,
+        direction: SortDirection,
+        categoryLookup: [String: BookCategory] = [:]
+    ) -> [Book] {
+        books.sorted { a, b in
+            switch option {
+            case .seriesAndVolume:
+                return compareSeriesAndVolume(a, b, direction: direction)
+
+            case .title:
+                if let res = compareStrings(a.title, b.title, direction: direction, emptyLast: false) {
+                    return res
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+
+            case .author:
+                if let res = compareStrings(a.authors, b.authors, direction: direction, emptyLast: true) {
+                    return res
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+
+            case .addedAt:
+                if abs(a.addedAt.timeIntervalSince(b.addedAt)) > 0.0001 {
+                    return direction == .ascending ? (a.addedAt < b.addedAt) : (a.addedAt > b.addedAt)
+                }
+                return compareTitleTieBreak(a, b)
+
+            case .updatedAt:
+                if abs(a.updatedAt.timeIntervalSince(b.updatedAt)) > 0.0001 {
+                    return direction == .ascending ? (a.updatedAt < b.updatedAt) : (a.updatedAt > b.updatedAt)
+                }
+                return compareTitleTieBreak(a, b)
+
+            case .publishedYear:
+                let ya = validYear(a.publishedYear)
+                let yb = validYear(b.publishedYear)
+                if let res = compareOptional(ya, yb, direction: direction) {
+                    return res
+                }
+                return compareTitleTieBreak(a, b)
+
+            case .publisher:
+                if let res = compareStrings(a.publisher, b.publisher, direction: direction, emptyLast: true) {
+                    return res
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+
+            case .pageCount:
+                let pa = (a.pageCount ?? 0) > 0 ? a.pageCount : nil
+                let pb = (b.pageCount ?? 0) > 0 ? b.pageCount : nil
+                if let res = compareOptional(pa, pb, direction: direction) {
+                    return res
+                }
+                return compareTitleTieBreak(a, b)
+
+            case .favorites:
+                if a.isFavorite != b.isFavorite {
+                    return direction == .descending ? a.isFavorite : !a.isFavorite
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+
+            case .category:
+                let catA = categoryLookup[a.categoryID]?.name ?? a.bookType.displayName
+                let catB = categoryLookup[b.categoryID]?.name ?? b.bookType.displayName
+                if let res = compareStrings(catA, catB, direction: direction, emptyLast: false) {
+                    return res
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+
+            case .quantity:
+                if a.quantity != b.quantity {
+                    return direction == .ascending ? (a.quantity < b.quantity) : (a.quantity > b.quantity)
+                }
+                return compareTitleTieBreak(a, b)
+
+            case .language:
+                if let res = compareStrings(a.language, b.language, direction: direction, emptyLast: true) {
+                    return res
+                }
+                return compareSeriesAndVolume(a, b, direction: .ascending)
+            }
+        }
+    }
+
+    private static func compareSeriesAndVolume(_ a: Book, _ b: Book, direction: SortDirection) -> Bool {
+        let aKey = a.isPartOfSeries ? a.trimmedSeriesName : a.title
+        let bKey = b.isPartOfSeries ? b.trimmedSeriesName : b.title
+        if let res = compareStrings(aKey, bKey, direction: direction, emptyLast: false) {
+            return res
+        }
+        switch (a.volumeNumber, b.volumeNumber) {
+        case let (av?, bv?):
+            if abs(av - bv) > 0.001 {
+                return direction == .ascending ? (av < bv) : (av > bv)
+            }
+        case (_?, nil): return true
+        case (nil, _?): return false
+        case (nil, nil): break
+        }
+        return compareTitleTieBreak(a, b)
+    }
+
+    private static func compareTitleTieBreak(_ a: Book, _ b: Book) -> Bool {
+        let cmp = a.title.localizedCaseInsensitiveCompare(b.title)
+        if cmp != .orderedSame { return cmp == .orderedAscending }
+        return a.id.uuidString < b.id.uuidString
+    }
+
+    private static func validYear(_ raw: String) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let y = Int(trimmed), y > 0 else { return nil }
+        return y
+    }
+}
+
+public enum SeriesSorter {
+    public static func sort(
+        _ groups: [SeriesGroup],
+        by option: SeriesSortOption,
+        direction: SortDirection,
+        categoryLookup: [String: BookCategory] = [:]
+    ) -> [SeriesGroup] {
+        groups.sorted { a, b in
+            switch option {
+            case .name:
+                if let res = compareStrings(a.name, b.name, direction: direction, emptyLast: false) {
+                    return res
+                }
+                return a.key < b.key
+
+            case .ownedCount:
+                let oa = max(a.ownedVolumeNumbers.count, a.books.count)
+                let ob = max(b.ownedVolumeNumbers.count, b.books.count)
+                if oa != ob {
+                    return direction == .ascending ? (oa < ob) : (oa > ob)
+                }
+                return compareNameTieBreak(a, b)
+
+            case .missingCount:
+                let ma = a.allMissingVolumes.count
+                let mb = b.allMissingVolumes.count
+                if ma != mb {
+                    return direction == .ascending ? (ma < mb) : (ma > mb)
+                }
+                if a.missingInRange.count != b.missingInRange.count {
+                    return direction == .ascending
+                        ? (a.missingInRange.count < b.missingInRange.count)
+                        : (a.missingInRange.count > b.missingInRange.count)
+                }
+                return compareNameTieBreak(a, b)
+
+            case .completion:
+                let pa = a.progressFraction
+                let pb = b.progressFraction
+                if abs(pa - pb) > 0.0001 {
+                    return direction == .ascending ? (pa < pb) : (pa > pb)
+                }
+                let oa = max(a.ownedVolumeNumbers.count, a.books.count)
+                let ob = max(b.ownedVolumeNumbers.count, b.books.count)
+                if oa != ob { return oa > ob }
+                return compareNameTieBreak(a, b)
+
+            case .recentlyAdded:
+                if abs(a.latestAddedAt.timeIntervalSince(b.latestAddedAt)) > 0.0001 {
+                    return direction == .ascending
+                        ? (a.latestAddedAt < b.latestAddedAt)
+                        : (a.latestAddedAt > b.latestAddedAt)
+                }
+                return compareNameTieBreak(a, b)
+
+            case .author:
+                if let res = compareStrings(a.primaryAuthor, b.primaryAuthor, direction: direction, emptyLast: true) {
+                    return res
+                }
+                return compareNameTieBreak(a, b)
+
+            case .category:
+                let catA = categoryLookup[a.dominantCategoryID]?.name ?? a.dominantType.displayName
+                let catB = categoryLookup[b.dominantCategoryID]?.name ?? b.dominantType.displayName
+                if let res = compareStrings(catA, catB, direction: direction, emptyLast: false) {
+                    return res
+                }
+                return compareNameTieBreak(a, b)
+            }
+        }
+    }
+
+    private static func compareNameTieBreak(_ a: SeriesGroup, _ b: SeriesGroup) -> Bool {
+        let cmp = a.name.localizedCaseInsensitiveCompare(b.name)
+        if cmp != .orderedSame { return cmp == .orderedAscending }
+        return a.key < b.key
+    }
+}
+
+private func compareStrings(
+    _ lhs: String,
+    _ rhs: String,
+    direction: SortDirection,
+    emptyLast: Bool
+) -> Bool? {
+    let a = lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+    let b = rhs.trimmingCharacters(in: .whitespacesAndNewlines)
+    if emptyLast {
+        if a.isEmpty && b.isEmpty { return nil }
+        if a.isEmpty != b.isEmpty { return !a.isEmpty }
+    }
+    let cmp = a.localizedCaseInsensitiveCompare(b)
+    if cmp == .orderedSame { return nil }
+    return direction == .ascending ? (cmp == .orderedAscending) : (cmp == .orderedDescending)
+}
+
+private func compareOptional<T: Comparable>(
+    _ lhs: T?,
+    _ rhs: T?,
+    direction: SortDirection
+) -> Bool? {
+    switch (lhs, rhs) {
+    case (nil, nil): return nil
+    case (_?, nil): return true
+    case (nil, _?): return false
+    case let (l?, r?):
+        if l == r { return nil }
+        return direction == .ascending ? (l < r) : (l > r)
+    }
+}

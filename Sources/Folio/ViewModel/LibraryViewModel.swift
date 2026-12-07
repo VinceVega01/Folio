@@ -49,6 +49,9 @@ public final class LibraryViewModel: ObservableObject {
 
     private enum PrefKey {
         static let sortOption = "folio.pref.sortOption"
+        static let sortDirection = "folio.pref.sortDirection"
+        static let seriesSortOption = "folio.pref.seriesSortOption"
+        static let seriesSortDirection = "folio.pref.seriesSortDirection"
         static let displayMode = "folio.pref.displayMode"
         static let isScannerArmed = "folio.pref.isScannerArmed"
         static let soundEnabled = "folio.pref.soundEnabled"
@@ -85,6 +88,15 @@ public final class LibraryViewModel: ObservableObject {
     @Published public var filtersBySection: [SidebarSection: BookFilterCriteria] = [:]
     @Published public var sortOption: BookSortOption {
         didSet { UserDefaults.standard.set(sortOption.rawValue, forKey: PrefKey.sortOption) }
+    }
+    @Published public var sortDirection: SortDirection {
+        didSet { UserDefaults.standard.set(sortDirection.rawValue, forKey: PrefKey.sortDirection) }
+    }
+    @Published public var seriesSortOption: SeriesSortOption {
+        didSet { UserDefaults.standard.set(seriesSortOption.rawValue, forKey: PrefKey.seriesSortOption) }
+    }
+    @Published public var seriesSortDirection: SortDirection {
+        didSet { UserDefaults.standard.set(seriesSortDirection.rawValue, forKey: PrefKey.seriesSortDirection) }
     }
     @Published public var displayMode: ViewDisplayMode {
         didSet { UserDefaults.standard.set(displayMode.rawValue, forKey: PrefKey.displayMode) }
@@ -161,11 +173,34 @@ public final class LibraryViewModel: ObservableObject {
 
     public init() {
         let defaults = UserDefaults.standard
+        let initialSort: BookSortOption
         if let rawSort = defaults.string(forKey: PrefKey.sortOption),
-           let savedSort = BookSortOption(rawValue: rawSort) {
-            self.sortOption = savedSort
+           let savedSort = BookSortOption.fromStored(rawSort) {
+            initialSort = savedSort
         } else {
-            self.sortOption = .seriesAndVolume
+            initialSort = .seriesAndVolume
+        }
+        self.sortOption = initialSort
+        if let rawDir = defaults.string(forKey: PrefKey.sortDirection),
+           let savedDir = SortDirection(rawValue: rawDir) {
+            self.sortDirection = savedDir
+        } else {
+            self.sortDirection = initialSort.defaultDirection
+        }
+
+        let initialSeriesSort: SeriesSortOption
+        if let rawSeriesSort = defaults.string(forKey: PrefKey.seriesSortOption),
+           let savedSeriesSort = SeriesSortOption(rawValue: rawSeriesSort) {
+            initialSeriesSort = savedSeriesSort
+        } else {
+            initialSeriesSort = .name
+        }
+        self.seriesSortOption = initialSeriesSort
+        if let rawSeriesDir = defaults.string(forKey: PrefKey.seriesSortDirection),
+           let savedSeriesDir = SortDirection(rawValue: rawSeriesDir) {
+            self.seriesSortDirection = savedSeriesDir
+        } else {
+            self.seriesSortDirection = initialSeriesSort.defaultDirection
         }
         if let rawMode = defaults.string(forKey: PrefKey.displayMode),
            let savedMode = ViewDisplayMode(rawValue: rawMode) {
@@ -453,68 +488,51 @@ public final class LibraryViewModel: ObservableObject {
             result = result.filter { criteria.matches($0) }
         }
 
-        return sortBooks(result, by: sortOption)
+        return BookSorter.sort(result, by: sortOption, direction: sortDirection, categoryLookup: categoryLookup)
+    }
+
+    public func selectBookSort(_ option: BookSortOption) {
+        if option == sortOption {
+            sortDirection = sortDirection.toggled
+        } else {
+            sortOption = option
+            sortDirection = option.defaultDirection
+        }
+    }
+
+    public func toggleBookSortDirection() {
+        sortDirection = sortDirection.toggled
+    }
+
+    public func selectSeriesSort(_ option: SeriesSortOption) {
+        if option == seriesSortOption {
+            seriesSortDirection = seriesSortDirection.toggled
+        } else {
+            seriesSortOption = option
+            seriesSortDirection = option.defaultDirection
+        }
+    }
+
+    public func toggleSeriesSortDirection() {
+        seriesSortDirection = seriesSortDirection.toggled
     }
 
     public var filteredSeriesGroups: [SeriesGroup] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return seriesGroups }
         let lookup = categoryLookup
-        return seriesGroups.filter { group in
-            let catName = (lookup[group.dominantCategoryID]?.name ?? group.dominantType.displayName).lowercased()
-            return group.name.lowercased().contains(query)
-                || group.primaryAuthor.lowercased().contains(query)
-                || catName.contains(query)
-                || group.books.contains(where: { $0.title.lowercased().contains(query) })
-        }
-    }
-
-    private func sortBooks(_ list: [Book], by option: BookSortOption) -> [Book] {
-        switch option {
-        case .seriesAndVolume:
-            return list.sorted { a, b in
-                let aKey = a.isPartOfSeries ? a.trimmedSeriesName : a.title
-                let bKey = b.isPartOfSeries ? b.trimmedSeriesName : b.title
-                let cmp = aKey.localizedCaseInsensitiveCompare(bKey)
-                if cmp != .orderedSame { return cmp == .orderedAscending }
-                switch (a.volumeNumber, b.volumeNumber) {
-                case let (av?, bv?):
-                    if abs(av - bv) > 0.001 { return av < bv }
-                case (_?, nil): return true
-                case (nil, _?): return false
-                case (nil, nil): break
-                }
-                return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
-            }
-        case .titleAsc:
-            return list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        case .authorAsc:
-            return list.sorted {
-                let lhs = $0.authors.isEmpty ? "ZZZ" : $0.authors
-                let rhs = $1.authors.isEmpty ? "ZZZ" : $1.authors
-                let cmp = lhs.localizedCaseInsensitiveCompare(rhs)
-                if cmp != .orderedSame { return cmp == .orderedAscending }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        case .addedDesc:
-            return list.sorted { $0.addedAt > $1.addedAt }
-        case .typeAsc:
-            let lookup = categoryLookup
-            return list.sorted {
-                let lhsName = lookup[$0.categoryID]?.name ?? $0.bookType.displayName
-                let rhsName = lookup[$1.categoryID]?.name ?? $1.bookType.displayName
-                let cmp = lhsName.localizedCaseInsensitiveCompare(rhsName)
-                if cmp != .orderedSame { return cmp == .orderedAscending }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        case .yearDesc:
-            return list.sorted {
-                let lhs = Int($0.publishedYear) ?? 0
-                let rhs = Int($1.publishedYear) ?? 0
-                if lhs != rhs { return lhs > rhs }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        let filtered: [SeriesGroup]
+        if query.isEmpty {
+            filtered = seriesGroups
+        } else {
+            filtered = seriesGroups.filter { group in
+                let catName = (lookup[group.dominantCategoryID]?.name ?? group.dominantType.displayName).lowercased()
+                return group.name.lowercased().contains(query)
+                    || group.primaryAuthor.lowercased().contains(query)
+                    || catName.contains(query)
+                    || group.books.contains(where: { $0.title.lowercased().contains(query) })
             }
         }
+        return SeriesSorter.sort(filtered, by: seriesSortOption, direction: seriesSortDirection, categoryLookup: lookup)
     }
 
     // MARK: - Banner helper

@@ -515,13 +515,6 @@ struct ContentView: View {
         }
         .pickerStyle(.segmented)
         .frame(width: 96)
-
-        Picker("Sortierung", selection: $vm.sortOption) {
-            ForEach(BookSortOption.allCases) { opt in
-                Text(opt.rawValue).tag(opt)
-            }
-        }
-        .frame(width: 155)
     }
 
     private var versionBadge: some View {
