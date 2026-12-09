@@ -500,6 +500,65 @@ final class FolioTests: XCTestCase {
         )
     }
 
+    func testAppUpdateServiceNeverSelectsWindowsOrLinuxZip() {
+        let windowsOnlyJSON = """
+        {
+          "tag_name": "v1.8.0",
+          "name": "Folio v1.8.0",
+          "body": "Test",
+          "html_url": "https://github.com/VinceVega01/Folio/releases/tag/v1.8.0",
+          "assets": [
+            {
+              "name": "Folio-v1.8.0-Windows-x64-experimental-portable.zip",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-Windows-x64-experimental-portable.zip",
+              "size": 130893612
+            },
+            {
+              "name": "Folio-v1.8.0-Windows-x64-experimental-setup.exe",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-Windows-x64-experimental-setup.exe",
+              "size": 103394079
+            },
+            {
+              "name": "Folio-v1.8.0-Linux-x86_64-experimental.AppImage",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-Linux-x86_64-experimental.AppImage",
+              "size": 127100288
+            }
+          ]
+        }
+        """
+        let missingMacRelease = AppUpdateService.parseLatestReleaseJSON(data: Data(windowsOnlyJSON.utf8))
+        XCTAssertNotNil(missingMacRelease)
+        XCTAssertNil(missingMacRelease?.assetName)
+        XCTAssertNil(missingMacRelease?.assetDownloadURL)
+
+        let mixedOrderJSON = """
+        {
+          "tag_name": "v1.8.0",
+          "name": "Folio v1.8.0",
+          "body": "Test",
+          "html_url": "https://github.com/VinceVega01/Folio/releases/tag/v1.8.0",
+          "assets": [
+            {
+              "name": "Folio-v1.8.0-Windows-x64-experimental-portable.zip",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-Windows-x64-experimental-portable.zip",
+              "size": 130893612
+            },
+            {
+              "name": "Folio-v1.8.0-macOS-arm64.zip",
+              "browser_download_url": "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-macOS-arm64.zip",
+              "size": 3212429
+            }
+          ]
+        }
+        """
+        let mixedRelease = AppUpdateService.parseLatestReleaseJSON(data: Data(mixedOrderJSON.utf8))
+        XCTAssertEqual(mixedRelease?.assetName, "Folio-v1.8.0-macOS-arm64.zip")
+        XCTAssertEqual(
+            mixedRelease?.assetDownloadURL?.absoluteString,
+            "https://github.com/VinceVega01/Folio/releases/download/v1.8.0/Folio-v1.8.0-macOS-arm64.zip"
+        )
+    }
+
     func testOnlineBookSearchAppleParsingAndRanking() {
         let appleJSON = """
         {

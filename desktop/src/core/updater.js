@@ -56,7 +56,10 @@ function selectAssetForPlatform(assets, platform = process.platform) {
 
   return (
     valid.find((a) => /macos.*\.zip$/i.test(a.name || '')) ||
-    valid.find((a) => (a.name || '').toLowerCase().endsWith('.zip')) ||
+    valid.find((a) => {
+      const name = (a.name || '').toLowerCase();
+      return name.endsWith('.zip') && !/(windows|win32|win64|linux|x86_64|portable)/.test(name);
+    }) ||
     null
   );
 }

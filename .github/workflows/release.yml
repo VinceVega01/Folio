@@ -52,7 +52,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if ! gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release create "${TAG}" --title "Folio ${TAG}" --generate-notes
+            gh release create "${TAG}" --draft --title "Folio ${TAG}" --generate-notes
           fi
 
   release-macos:
@@ -209,3 +209,28 @@ jobs:
             "${APPIMAGE_NAME}" "${APPIMAGE_NAME}.sha256" \
             "${DEB_NAME}" "${DEB_NAME}.sha256" \
             --clobber
+
+  publish:
+    name: Verify Assets & Publish Release
+    needs: [prepare, release-macos, release-windows, release-linux]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.release-macos.result == 'success' || needs.release-macos.result == 'skipped') &&
+      (needs.release-windows.result == 'success' || needs.release-windows.result == 'skipped') &&
+      (needs.release-linux.result == 'success' || needs.release-linux.result == 'skipped')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify macOS asset & publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          MACOS_RESULT: ${{ needs.release-macos.result }}
+        run: |
+          if [[ "${MACOS_RESULT}" == "success" ]]; then
+            ASSET_NAME="Folio-v${VERSION}-macOS-arm64.zip"
+            gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -Fx "${ASSET_NAME}"
+          fi
+          gh release edit "${TAG}" --draft=false

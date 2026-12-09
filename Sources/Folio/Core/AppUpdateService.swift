@@ -169,14 +169,24 @@ public enum AppUpdateService {
         var chosenSize: Int64?
 
         if let assets = json["assets"] as? [[String: Any]] {
-            let zipAssets = assets.filter { asset in
+            let macCompatibleZips = assets.filter { asset in
                 let name = (asset["name"] as? String)?.lowercased() ?? ""
-                return name.hasSuffix(".zip")
+                guard name.hasSuffix(".zip") else { return false }
+                let isOtherPlatform = name.contains("windows")
+                    || name.contains("win32")
+                    || name.contains("win64")
+                    || name.contains("linux")
+                    || name.contains("x86_64")
+                    || name.contains("portable")
+                return !isOtherPlatform
             }
-            let preferred = zipAssets.first { asset in
+            let preferred = macCompatibleZips.first { asset in
                 let name = (asset["name"] as? String)?.lowercased() ?? ""
-                return name.contains("folio") && (name.contains("macos") || name.contains("arm64") || name.contains("app"))
-            } ?? zipAssets.first
+                return name.contains("folio") && (name.contains("macos") || name.contains("arm64") || name.contains("darwin") || name.contains("app"))
+            } ?? macCompatibleZips.first { asset in
+                let name = (asset["name"] as? String)?.lowercased() ?? ""
+                return name.contains("macos") || name.contains("arm64") || name.contains("darwin")
+            } ?? macCompatibleZips.first
 
             if let asset = preferred,
                let urlStr = asset["browser_download_url"] as? String,

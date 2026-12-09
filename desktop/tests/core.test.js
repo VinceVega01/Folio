@@ -241,6 +241,9 @@ test('updater compares SemVer with -dev prereleases and picks right platform ass
   assert.equal(updater.selectAssetForPlatform(assets, 'win32').name, 'Folio-v1.7.0-Windows-x64-experimental-setup.exe');
   assert.equal(updater.selectAssetForPlatform(assets, 'linux').name, 'Folio-v1.7.0-Linux-x86_64-experimental.AppImage');
   assert.equal(updater.selectAssetForPlatform(assets, 'darwin').name, 'Folio-v1.7.0-macOS-arm64.zip');
+
+  const assetsWithoutMac = assets.filter((a) => !/macos/i.test(a.name));
+  assert.equal(updater.selectAssetForPlatform(assetsWithoutMac, 'darwin'), null);
 });
 
 test('isbnUtils handles HID ß quirks, ISBN prefixes, Unicode dashes, spaces, and 18-digit add-ons', () => {
