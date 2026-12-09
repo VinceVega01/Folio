@@ -26,6 +26,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      macos_uploaded: ${{ steps.release.outputs.macos_uploaded }}
 
     steps:
       - name: Checkout repository
@@ -46,19 +47,30 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
 
-      - name: Ensure GitHub Release exists
+      - name: Ensure GitHub Release exists & check macOS asset
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           if ! gh release view "${TAG}" >/dev/null 2>&1; then
             gh release create "${TAG}" --draft --title "Folio ${TAG}" --generate-notes
           fi
+          ASSET_NAME="Folio-v${VERSION}-macOS-arm64.zip"
+          if gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -Fx "${ASSET_NAME}" >/dev/null 2>&1; then
+            echo "macOS asset ${ASSET_NAME} is already uploaded."
+            echo "macos_uploaded=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "macos_uploaded=false" >> "${GITHUB_OUTPUT}"
+          fi
 
   release-macos:
-    name: Build & Upload macOS
+    name: Build & Upload macOS (Priority 1)
     needs: prepare
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos-only'
+    if: |
+      (github.event_name == 'workflow_dispatch' && inputs.platforms == 'macos-only') ||
+      (needs.prepare.outputs.macos_uploaded != 'true' && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all'))
     runs-on: macos-latest
 
     steps:
@@ -89,11 +101,17 @@ jobs:
         run: |
           ZIP_PATH="${RUNNER_TEMP}/Folio-v${VERSION}-macOS-arm64.zip"
           gh release upload "${TAG}" "${ZIP_PATH}" "${ZIP_PATH}.sha256" --clobber
+          gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -Fx "Folio-v${VERSION}-macOS-arm64.zip"
+          gh release edit "${TAG}" --draft=false
 
   release-windows:
     name: Build & Upload Windows (Experimental)
-    needs: prepare
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only'
+    needs: [prepare, release-macos]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.release-macos.result == 'success' || needs.release-macos.result == 'skipped') &&
+      (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only')
     runs-on: windows-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -155,8 +173,12 @@ jobs:
 
   release-linux:
     name: Build & Upload Linux (Experimental)
-    needs: prepare
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only'
+    needs: [prepare, release-macos]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.release-macos.result == 'success' || needs.release-macos.result == 'skipped') &&
+      (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'desktop-only')
     runs-on: ubuntu-latest
 
     steps:
@@ -228,8 +250,9 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
           MACOS_RESULT: ${{ needs.release-macos.result }}
+          MACOS_PREUPLOADED: ${{ needs.prepare.outputs.macos_uploaded }}
         run: |
-          if [[ "${MACOS_RESULT}" == "success" ]]; then
+          if [[ "${MACOS_RESULT}" == "success" || "${MACOS_PREUPLOADED}" == "true" ]]; then
             ASSET_NAME="Folio-v${VERSION}-macOS-arm64.zip"
             gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -Fx "${ASSET_NAME}"
           fi

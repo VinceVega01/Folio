@@ -13,6 +13,7 @@ permissions:
 jobs:
   build-and-test:
     name: Build & Test (macOS)
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release v')
     runs-on: macos-latest
 
     steps:
