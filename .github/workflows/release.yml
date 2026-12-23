@@ -172,7 +172,7 @@ jobs:
             --clobber
 
   release-linux:
-    name: Build & Upload Linux (Experimental)
+    name: Build & Upload Linux
     needs: [prepare, release-macos]
     if: |
       always() &&
@@ -215,8 +215,8 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          APPIMAGE_NAME="Folio-v${VERSION}-Linux-x86_64-experimental.AppImage"
-          DEB_NAME="Folio-v${VERSION}-Linux-x86_64-experimental.deb"
+          APPIMAGE_NAME="Folio-v${VERSION}-Linux-x86_64.AppImage"
+          DEB_NAME="Folio-v${VERSION}-Linux-x86_64.deb"
           if [[ ! -f "${APPIMAGE_NAME}" ]]; then
             FOUND_APPIMAGE="$(ls *.AppImage | head -n 1)"
             mv "${FOUND_APPIMAGE}" "${APPIMAGE_NAME}"

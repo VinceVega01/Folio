@@ -2,7 +2,7 @@ const { normalize: normalizeISBN } = require('./isbnUtils');
 const { parse: parseVolume, seriesKey } = require('./volumeParser');
 const { classify: classifyBook } = require('./bookClassifier');
 
-const USER_AGENT = 'Folio-Desktop/1.0 (Experimental Book Inventory)';
+const USER_AGENT = 'Folio-Desktop/1.0 (Book Inventory)';
 
 function decodeXmlEntities(text) {
   return String(text || '')

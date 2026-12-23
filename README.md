@@ -1,6 +1,6 @@
 # Folio
 
-**Deine einfache Bücher- & Manga-Verwaltung** — Bücher scannen, fehlende Bände sofort erkennen und deine Sammlung übersichtlich als Tabelle speichern. Verfügbar **nativ für macOS** sowie als **experimentelle Desktop-Versionen für Windows und Linux**.
+**Deine einfache Bücher- & Manga-Verwaltung** — Bücher scannen, fehlende Bände sofort erkennen und deine Sammlung übersichtlich als Tabelle speichern. Verfügbar **nativ für macOS**, für **Linux** sowie als **experimentelle Desktop-Version für Windows**.
 
 > **Hinweis:** Folio ist ein privates **Hobbyprojekt**, das **mithilfe von KI** erstellt wurde. Die App ist kostenlos und ohne Gewähr — erstelle dir am besten ab und zu eine Sicherungskopie deiner Sammlung. Deine `.json`-Backups sind zu 100 % zwischen macOS, Windows und Linux kompatibel.
 
@@ -23,10 +23,10 @@
 1. Lade entweder den Installer **`Folio-v…-Windows-x64-experimental-setup.exe`** oder die portable Version **`Folio-v…-Windows-x64-experimental-portable.zip`** herunter.
 2. Falls Windows Defender SmartScreen beim ersten Start warnt (*„Der Computer wurde durch Windows geschützt“*), klicke auf **„Weitere Informationen“ → „Trotzdem ausführen“** (da das Hobbyprojekt nicht kostenpflichtig signiert ist).
 
-### Linux (Experimentell · x86_64)
+### Linux (x86_64)
 
-- **Universell (AppImage):** Lade **`Folio-v…-Linux-x86_64-experimental.AppImage`** herunter, mache die Datei ausführbar (`chmod +x Folio-*.AppImage`) und starte sie per Doppelklick oder Terminal.
-- **Debian / Ubuntu (`.deb`):** Lade **`Folio-v…-Linux-x86_64-experimental.deb`** herunter und installiere das Paket per Doppelklick oder `sudo apt install ./Folio-*.deb`.
+- **Universell (AppImage):** Lade **`Folio-v…-Linux-x86_64.AppImage`** herunter, mache die Datei ausführbar (`chmod +x Folio-*.AppImage`) und starte sie per Doppelklick oder Terminal.
+- **Debian / Ubuntu (`.deb`):** Lade **`Folio-v…-Linux-x86_64.deb`** herunter und installiere das Paket per Doppelklick oder `sudo apt install ./Folio-*.deb`.
 
 ---
 

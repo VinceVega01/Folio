@@ -661,14 +661,22 @@ test('updater detects Linux package type and selects matching .deb or .AppImage 
   assert.equal(updater.detectLinuxPackageType({}, '/home/u/dev/electron'), 'appimage');
 
   const assets = [
-    { name: 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage', browser_download_url: 'https://example.com/lin.AppImage', size: 30 },
-    { name: 'Folio-v1.8.2-Linux-x86_64-experimental.deb', browser_download_url: 'https://example.com/lin.deb', size: 31 }
+    { name: 'Folio-v1.8.3-Linux-x86_64.AppImage', browser_download_url: 'https://example.com/lin.AppImage', size: 30 },
+    { name: 'Folio-v1.8.3-Linux-x86_64.deb', browser_download_url: 'https://example.com/lin.deb', size: 31 }
   ];
-  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'appimage' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage');
-  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.deb');
+  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'appimage' }).name, 'Folio-v1.8.3-Linux-x86_64.AppImage');
+  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.3-Linux-x86_64.deb');
 
   const onlyAppImage = [assets[0]];
-  assert.equal(updater.selectAssetForPlatform(onlyAppImage, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage');
+  assert.equal(updater.selectAssetForPlatform(onlyAppImage, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.3-Linux-x86_64.AppImage');
+
+  // Also keeps backward compatibility with legacy -experimental Linux asset names
+  const legacyAssets = [
+    { name: 'Folio-v1.8.1-Linux-x86_64-experimental.AppImage', browser_download_url: 'https://example.com/old.AppImage', size: 30 },
+    { name: 'Folio-v1.8.1-Linux-x86_64-experimental.deb', browser_download_url: 'https://example.com/old.deb', size: 31 }
+  ];
+  assert.equal(updater.selectAssetForPlatform(legacyAssets, 'linux', { linuxPackageType: 'appimage' }).name, 'Folio-v1.8.1-Linux-x86_64-experimental.AppImage');
+  assert.equal(updater.selectAssetForPlatform(legacyAssets, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.1-Linux-x86_64-experimental.deb');
 });
 
 test('BookDatabase coerces empty/NaN optional numbers to null and guards deleting last category', async () => {

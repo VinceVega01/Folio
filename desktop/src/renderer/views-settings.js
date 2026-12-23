@@ -15,13 +15,16 @@ window.FolioViewsSettings = (() => {
     ];
 
     const platformLabel = state.platform === 'win32' ? 'Windows' : state.platform === 'linux' ? 'Linux' : state.platform;
+    const isExperimental = state.platform === 'win32';
 
     container.innerHTML = `
       <div class="card">
-        <h3 style="margin-top:0">Experimentelle Desktop-Version (${escapeHtml(platformLabel)} · v${escapeHtml(state.appVersion)})</h3>
+        <h3 style="margin-top:0">${isExperimental ? 'Experimentelle Desktop-Version' : 'Desktop-Version'} (${escapeHtml(platformLabel)} · v${escapeHtml(state.appVersion)})</h3>
         <p style="margin:6px 0;color:var(--text-muted)">
           Folio ist ein privates <strong>Hobbyprojekt</strong>, das <strong>mithilfe von KI</strong> erstellt wurde.
-          Diese Windows-/Linux-Ausgabe ist experimentell. Deine Datenbank und JSON-Backups sind 100 % kompatibel zur macOS-Version.
+          ${isExperimental
+            ? 'Diese Windows-Ausgabe ist noch experimentell. Deine Datenbank und JSON-Backups sind 100 % kompatibel zur macOS- und Linux-Version.'
+            : 'Deine Datenbank und JSON-Backups sind 100 % kompatibel zur macOS- und Windows-Version.'}
         </p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
           <button class="btn" id="set-open-data">📁 Datenordner öffnen</button>

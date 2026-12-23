@@ -2,8 +2,8 @@
   "name": "folio-desktop",
   "productName": "Folio",
   "desktopName": "folio.desktop",
-  "version": "1.8.2",
-  "description": "Folio — Bücher- & Manga-Verwaltung (Experimentelle Desktop-Version für Windows & Linux)",
+  "version": "1.8.3",
+  "description": "Folio — Bücher- & Manga-Verwaltung (Desktop-Version für Linux & Windows)",
   "homepage": "https://github.com/VinceVega01/Folio",
   "license": "MIT",
   "author": "VinceVega01 <69795897+VinceVega01@users.noreply.github.com>",
@@ -82,7 +82,7 @@
           ]
         }
       ],
-      "artifactName": "Folio-v${version}-Linux-x86_64-experimental.${ext}"
+      "artifactName": "Folio-v${version}-Linux-x86_64.${ext}"
     }
   }
 }

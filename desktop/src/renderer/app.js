@@ -42,6 +42,7 @@ window.FolioApp = (() => {
   let hidBuffer = '';
   let hidLastTime = 0;
   let activeModalCloseCb = null;
+  let bannerDismissed = false;
 
   function applyTheme() {
     const t = state.settings.theme || 'system';
@@ -127,7 +128,14 @@ window.FolioApp = (() => {
     const payload = await window.folioAPI.getState();
     Object.assign(state, payload);
     applyTheme();
-    document.getElementById('version-pill').textContent = `v${state.appVersion} · Experimentell`;
+    const isExperimental = state.platform === 'win32';
+    document.getElementById('version-pill').textContent = isExperimental
+      ? `v${state.appVersion} · Experimentell`
+      : `v${state.appVersion}`;
+    const brandBadge = document.getElementById('brand-badge');
+    if (brandBadge) brandBadge.classList.toggle('hidden', !isExperimental);
+    const expBanner = document.getElementById('experimental-banner');
+    if (expBanner) expBanner.classList.toggle('hidden', !isExperimental || bannerDismissed);
     const armBtn = document.getElementById('btn-arm-scanner');
     const armed = state.settings.isScannerArmed !== false;
     armBtn.classList.toggle('armed', armed);
@@ -1243,6 +1251,7 @@ window.FolioApp = (() => {
     document.getElementById('btn-check-updates').addEventListener('click', () => checkUpdates(true));
     document.getElementById('version-pill').addEventListener('click', () => checkUpdates(true));
     document.getElementById('btn-dismiss-banner').addEventListener('click', () => {
+      bannerDismissed = true;
       document.getElementById('experimental-banner').classList.add('hidden');
     });
 
