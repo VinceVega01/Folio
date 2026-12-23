@@ -1,7 +1,8 @@
 {
   "name": "folio-desktop",
   "productName": "Folio",
-  "version": "1.8.1",
+  "desktopName": "folio.desktop",
+  "version": "1.8.2",
   "description": "Folio — Bücher- & Manga-Verwaltung (Experimentelle Desktop-Version für Windows & Linux)",
   "homepage": "https://github.com/VinceVega01/Folio",
   "license": "MIT",
@@ -31,7 +32,9 @@
       "src/**/*",
       "assets/**/*",
       "package.json",
-      "node_modules/sql.js/**/*"
+      "!node_modules/sql.js/dist/*",
+      "node_modules/sql.js/dist/sql-wasm.js",
+      "node_modules/sql.js/dist/sql-wasm.wasm"
     ],
     "win": {
       "icon": "assets/icon.ico",
@@ -60,6 +63,10 @@
     "linux": {
       "icon": "assets/icon.png",
       "category": "Utility",
+      "syncDesktopName": true,
+      "executableArgs": [
+        "--ozone-platform-hint=auto"
+      ],
       "maintainer": "VinceVega01 <69795897+VinceVega01@users.noreply.github.com>",
       "target": [
         {

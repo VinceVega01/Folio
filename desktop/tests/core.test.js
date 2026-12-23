@@ -11,6 +11,7 @@ const bookClassifier = require('../src/core/bookClassifier');
 const seriesAnalyzer = require('../src/core/seriesAnalyzer');
 const { BookDatabase } = require('../src/core/database');
 const exporter = require('../src/core/exporter');
+const autoBackup = require('../src/core/autoBackup');
 const metadataService = require('../src/core/metadataService');
 const updater = require('../src/core/updater');
 
@@ -651,4 +652,176 @@ test('sorting supports all 12 book options, all 7 series options, directions, em
   assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'author', 'asc', catMap).map((g) => g.name), ['Beta', 'Alpha', 'Gamma']);
   assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'author', 'desc', catMap).map((g) => g.name), ['Alpha', 'Beta', 'Gamma']);
   assert.deepEqual(sorting.sortSeriesGroups(seriesGroups, 'category', 'asc', catMap).map((g) => g.name), ['Gamma', 'Beta', 'Alpha']);
+});
+
+test('updater detects Linux package type and selects matching .deb or .AppImage asset', () => {
+  assert.equal(updater.detectLinuxPackageType({ APPIMAGE: '/home/u/Tools/Folio.AppImage' }, '/tmp/.mount/folio-desktop'), 'appimage');
+  assert.equal(updater.detectLinuxPackageType({}, '/opt/Folio/folio-desktop'), 'deb');
+  assert.equal(updater.detectLinuxPackageType({}, '/usr/bin/folio-desktop'), 'deb');
+  assert.equal(updater.detectLinuxPackageType({}, '/home/u/dev/electron'), 'appimage');
+
+  const assets = [
+    { name: 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage', browser_download_url: 'https://example.com/lin.AppImage', size: 30 },
+    { name: 'Folio-v1.8.2-Linux-x86_64-experimental.deb', browser_download_url: 'https://example.com/lin.deb', size: 31 }
+  ];
+  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'appimage' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage');
+  assert.equal(updater.selectAssetForPlatform(assets, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.deb');
+
+  const onlyAppImage = [assets[0]];
+  assert.equal(updater.selectAssetForPlatform(onlyAppImage, 'linux', { linuxPackageType: 'deb' }).name, 'Folio-v1.8.2-Linux-x86_64-experimental.AppImage');
+});
+
+test('BookDatabase coerces empty/NaN optional numbers to null and guards deleting last category', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-db-guard-'));
+  try {
+    const db = new BookDatabase(tmpDir);
+    await db.open();
+
+    db.upsertBook({
+      id: 'b-empty-nums',
+      isbn: '9783551756510',
+      title: 'Einzelband',
+      categoryID: 'roman',
+      volumeNumber: '',
+      volumeEndNumber: Number.NaN,
+      pageCount: '',
+      quantity: 1
+    });
+    db.upsertSeriesMeta({
+      seriesKey: 'test',
+      displayName: 'Test',
+      expectedTotalVolumes: '',
+      isCompletedSeries: false,
+      notes: ''
+    });
+
+    const [book] = db.fetchAllBooks();
+    assert.equal(book.volumeNumber, null);
+    assert.equal(book.volumeEndNumber, null);
+    assert.equal(book.pageCount, null);
+
+    const [meta] = db.fetchAllSeriesMeta();
+    assert.equal(meta.expectedTotalVolumes, null);
+
+    // Delete all categories except one; the last remaining category must stay protected
+    const cats = db.fetchCategories(false);
+    for (const c of cats.slice(1)) {
+      assert.equal(db.deleteCategory(c.id, cats[0].id), true);
+    }
+    assert.equal(db.fetchCategories(false).length, 1);
+    assert.equal(db.deleteCategory(cats[0].id, cats[0].id), false);
+    assert.equal(db.fetchCategories(false).length, 1);
+
+    db.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('exporter strips illegal XML 1.0 control chars, detects PNG covers, and skips tall ODS rows without covers', () => {
+  const zlib = require('node:zlib');
+  const extractZipEntryText = (zipBuf, entryName) => {
+    let offset = 0;
+    while (offset + 30 <= zipBuf.length) {
+      if (zipBuf.readUInt32LE(offset) !== 0x04034b50) break;
+      const method = zipBuf.readUInt16LE(offset + 8);
+      const compSize = zipBuf.readUInt32LE(offset + 18);
+      const nameLen = zipBuf.readUInt16LE(offset + 26);
+      const extraLen = zipBuf.readUInt16LE(offset + 28);
+      const name = zipBuf.toString('utf8', offset + 30, offset + 30 + nameLen);
+      const dataStart = offset + 30 + nameLen + extraLen;
+      const payload = zipBuf.subarray(dataStart, dataStart + compSize);
+      if (name === entryName) {
+        return (method === 0 ? payload : zlib.inflateRawSync(payload)).toString('utf8');
+      }
+      offset = dataStart + compSize;
+    }
+    return null;
+  };
+
+  const dirtyBook = {
+    id: '22222222-2222-2222-2222-222222222222',
+    isbn: '9783551756510',
+    title: 'One\x00Piece\x0BVol\x1F1',
+    subtitle: '',
+    authors: 'Eiichiro Oda',
+    publisher: 'Carlsen',
+    publishedYear: '2001',
+    language: 'Deutsch',
+    pageCount: 200,
+    categoryID: 'manga',
+    seriesName: 'One Piece',
+    volumeNumber: 1,
+    volumeEndNumber: null,
+    quantity: 1,
+    coverFilename: 'fake.png',
+    notes: 'Clean\x07Note',
+    lookupStatus: 'resolved'
+  };
+
+  // 1. includeCovers=true but no cover buffers -> no CoverRow height in ODS
+  const odsNoCovers = exporter.makeODS([dirtyBook], [], { includeCovers: true, coverBufferProvider: () => null });
+  const odsContentNoCovers = extractZipEntryText(odsNoCovers, 'content.xml');
+  assert.ok(odsContentNoCovers);
+  assert.ok(!odsContentNoCovers.includes('table:style-name="CoverRow"'));
+  assert.ok(odsContentNoCovers.includes('OnePieceVol1'));
+  assert.ok(odsContentNoCovers.includes('CleanNote'));
+  assert.ok(!/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(odsContentNoCovers));
+
+  // 2. PNG cover detection in ODS & XLSX
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const odsWithPng = exporter.makeODS([dirtyBook], [], { includeCovers: true, coverBufferProvider: () => fakePng });
+  const manifest = extractZipEntryText(odsWithPng, 'META-INF/manifest.xml');
+  assert.ok(manifest.includes('Pictures/cover_0001.png'));
+  assert.ok(manifest.includes('image/png'));
+
+  const xlsxWithPng = exporter.makeXLSX([dirtyBook], [], { includeCovers: true, coverBufferProvider: () => fakePng });
+  const contentTypes = extractZipEntryText(xlsxWithPng, '[Content_Types].xml');
+  const sheet1 = extractZipEntryText(xlsxWithPng, 'xl/worksheets/sheet1.xml');
+  const drawingRels = extractZipEntryText(xlsxWithPng, 'xl/drawings/_rels/drawing1.xml.rels');
+  assert.ok(contentTypes.includes('Extension="png"'));
+  assert.ok(drawingRels.includes('../media/cover_0001.png'));
+  assert.ok(sheet1.includes('OnePieceVol1'));
+  assert.ok(!/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(sheet1));
+});
+
+test('autoBackup handles corrupted timestamps gracefully and rotates old backups', async () => {
+  assert.equal(autoBackup.shouldRunScheduledBackup({ enabled: true, folderPath: '/tmp', frequency: 'daily', lastBackupAt: 'not-a-date' }), true);
+  assert.equal(autoBackup.shouldRunScheduledBackup({ enabled: true, folderPath: '/tmp', frequency: 'daily', lastBackupAt: new Date().toISOString() }), false);
+  assert.equal(autoBackup.shouldRunScheduledBackup({ enabled: false, folderPath: '/tmp', frequency: 'daily', lastBackupAt: null }), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-ab-test-'));
+  const backupDir = path.join(tmpDir, 'backups');
+  fs.mkdirSync(backupDir, { recursive: true });
+  try {
+    const db = new BookDatabase(path.join(tmpDir, 'data'));
+    await db.open();
+    db.upsertBook({ id: 'b-ab', isbn: '9783551756510', title: 'Test Backup', categoryID: 'roman', quantity: 1 });
+
+    // Pre-create two older backups so maxBackups=2 rotates the oldest one
+    fs.writeFileSync(path.join(backupDir, 'Folio-AutoBackup-2020-01-01_00-00-01.json'), '{}');
+    fs.writeFileSync(path.join(backupDir, 'Folio-AutoBackup-2020-01-02_00-00-01.json'), '{}');
+
+    const res = autoBackup.runAutoBackup({
+      db,
+      appVersion: '1.8.2',
+      settings: {
+        autoBackup: {
+          enabled: true,
+          folderPath: backupDir,
+          frequency: 'on_change',
+          format: 'json',
+          maxBackups: 2,
+          includeCovers: false
+        }
+      }
+    });
+    assert.equal(res.bookCount, 1);
+    const remaining = fs.readdirSync(backupDir).filter((f) => f.endsWith('.json')).sort();
+    assert.equal(remaining.length, 2);
+    assert.ok(!remaining.includes('Folio-AutoBackup-2020-01-01_00-00-01.json'));
+    db.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

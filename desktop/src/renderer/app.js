@@ -9,7 +9,7 @@ function escapeHtml(str) {
 
 window.FolioApp = (() => {
   const state = {
-    appVersion: '1.7.0',
+    appVersion: '',
     platform: 'linux',
     arch: 'x64',
     dataDirectory: '',
@@ -41,6 +41,7 @@ window.FolioApp = (() => {
 
   let hidBuffer = '';
   let hidLastTime = 0;
+  let activeModalCloseCb = null;
 
   function applyTheme() {
     const t = state.settings.theme || 'system';
@@ -61,10 +62,17 @@ window.FolioApp = (() => {
   }
 
   function closeModal() {
+    if (typeof activeModalCloseCb === 'function') {
+      const cb = activeModalCloseCb;
+      activeModalCloseCb = null;
+      try { cb(); } catch { /* ignore */ }
+    }
     document.getElementById('modal-root').innerHTML = '';
   }
 
-  function openModal({ title, bodyHtml, footerHtml = '', onMount }) {
+  function openModal({ title, bodyHtml, footerHtml = '', onMount, onClose = null }) {
+    closeModal();
+    activeModalCloseCb = typeof onClose === 'function' ? onClose : null;
     const root = document.getElementById('modal-root');
     root.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
@@ -419,32 +427,37 @@ window.FolioApp = (() => {
     const input = document.getElementById('isbn-input');
     input.value = '';
     showToast(`Suche ISBN ${code} …`, 'info');
-    const res = await window.folioAPI.scanISBN(code);
-    if (res.status === 'invalid') {
+    try {
+      const res = await window.folioAPI.scanISBN(code);
+      if (res.status === 'invalid') {
+        window.FolioSound.playEvent('invalid', state.settings);
+        showToast(res.message, 'error');
+        return;
+      }
+      if (res.status === 'duplicate' || res.status === 'duplicate_incremented') {
+        window.FolioSound.playEvent('duplicate', state.settings);
+        showToast(
+          res.status === 'duplicate_incremented'
+            ? `Duplikat: „${res.book.title}“ auf ${res.book.quantity}× erhöht.`
+            : `Bereits vorhanden: „${res.book.title}“`,
+          'warn'
+        );
+        await reloadState();
+        return;
+      }
+      if (res.status === 'not_found') {
+        window.FolioSound.playEvent('notFound', state.settings);
+        showToast(`ISBN ${res.book.isbn} nicht gefunden — unter „Zu prüfen“ gespeichert.`, 'warn');
+        await reloadState();
+        return;
+      }
+      window.FolioSound.playEvent('accepted', state.settings);
+      showToast(`Hinzugefügt: „${res.book.title}“`, 'success');
+      await reloadState();
+    } catch (err) {
       window.FolioSound.playEvent('invalid', state.settings);
-      showToast(res.message, 'error');
-      return;
+      showToast(`Scan fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
     }
-    if (res.status === 'duplicate' || res.status === 'duplicate_incremented') {
-      window.FolioSound.playEvent('duplicate', state.settings);
-      showToast(
-        res.status === 'duplicate_incremented'
-          ? `Duplikat: „${res.book.title}“ auf ${res.book.quantity}× erhöht.`
-          : `Bereits vorhanden: „${res.book.title}“`,
-        'warn'
-      );
-      await reloadState();
-      return;
-    }
-    if (res.status === 'not_found') {
-      window.FolioSound.playEvent('notFound', state.settings);
-      showToast(`ISBN ${res.book.isbn} nicht gefunden — unter „Zu prüfen“ gespeichert.`, 'warn');
-      await reloadState();
-      return;
-    }
-    window.FolioSound.playEvent('accepted', state.settings);
-    showToast(`Hinzugefügt: „${res.book.title}“`, 'success');
-    await reloadState();
   }
 
   async function toggleFavorite(bookId) {
@@ -848,6 +861,10 @@ window.FolioApp = (() => {
 
   function openDeleteCategoryModal(cat) {
     const others = state.categories.filter((c) => c.id !== cat.id);
+    if (others.length === 0) {
+      showToast('Die letzte verbliebene Kategorie kann nicht gelöscht werden.', 'warn');
+      return;
+    }
     openModal({
       title: `Kategorie „${cat.name}“ löschen`,
       bodyHtml: `
@@ -888,11 +905,15 @@ window.FolioApp = (() => {
         root.querySelector('#se-save').addEventListener('click', async () => {
           const nextName = root.querySelector('#se-name').value.trim();
           const totalRaw = root.querySelector('#se-total').value.trim();
+          let targetSeriesKey = g.id;
           if (nextName && nextName !== g.name) {
-            await window.folioAPI.renameSeries(g.id, nextName);
+            const renameRes = await window.folioAPI.renameSeries(g.id, nextName);
+            if (renameRes && renameRes.newSeriesKey) {
+              targetSeriesKey = renameRes.newSeriesKey;
+            }
           }
           await window.folioAPI.upsertSeriesMeta({
-            seriesKey: g.id,
+            seriesKey: targetSeriesKey,
             displayName: nextName || g.name,
             expectedTotalVolumes: totalRaw === '' ? null : Number(totalRaw),
             isCompletedSeries: root.querySelector('#se-done').checked,
@@ -939,6 +960,7 @@ window.FolioApp = (() => {
   }
 
   function openBatchImportModal() {
+    let unsub = null;
     openModal({
       title: 'Stapel-Import (Mehrere ISBNs)',
       bodyHtml: `
@@ -947,21 +969,31 @@ window.FolioApp = (() => {
         <div id="bi-progress" style="margin-top:8px;font-size:12px;color:var(--text-muted)"></div>
       `,
       footerHtml: `<button class="btn" id="bi-cancel">Schließen</button><button class="btn primary" id="bi-start">Import starten</button>`,
+      onClose: () => {
+        if (unsub) {
+          unsub();
+          unsub = null;
+        }
+      },
       onMount: (root) => {
-        const unsub = window.folioAPI.onBatchProgress((p) => {
+        unsub = window.folioAPI.onBatchProgress((p) => {
           const el = root.querySelector('#bi-progress');
           if (el) el.textContent = `Prüfe ${p.current} / ${p.total} (${p.isbn}) …`;
         });
-        root.querySelector('#bi-cancel').addEventListener('click', () => { unsub(); closeModal(); });
+        root.querySelector('#bi-cancel').addEventListener('click', closeModal);
         root.querySelector('#bi-start').addEventListener('click', async () => {
           const text = root.querySelector('#bi-text').value;
           const btn = root.querySelector('#bi-start');
           btn.disabled = true;
-          const res = await window.folioAPI.batchImport(text);
-          unsub();
-          closeModal();
-          await reloadState();
-          showToast(`Import fertig: ${res.added} hinzugefügt, ${res.skipped} übersprungen, ${res.failed} offen.`, 'success');
+          try {
+            const res = await window.folioAPI.batchImport(text);
+            closeModal();
+            await reloadState();
+            showToast(`Import fertig: ${res.added} hinzugefügt, ${res.skipped} übersprungen, ${res.failed} offen.`, 'success');
+          } catch (err) {
+            btn.disabled = false;
+            showToast(`Stapel-Import fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
+          }
         });
       }
     });
@@ -1016,9 +1048,15 @@ window.FolioApp = (() => {
             addBtn.addEventListener('click', async () => {
               addBtn.disabled = true;
               addBtn.textContent = 'Lädt …';
-              await window.folioAPI.addOnlineResult(item);
-              addBtn.textContent = '✓ Im Regal';
-              await reloadState();
+              try {
+                await window.folioAPI.addOnlineResult(item);
+                addBtn.textContent = '✓ Im Regal';
+                await reloadState();
+              } catch (err) {
+                addBtn.disabled = false;
+                addBtn.textContent = '+ Hinzufügen';
+                showToast(`Hinzufügen fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
+              }
             });
             resultsEl.appendChild(row);
           });
@@ -1058,23 +1096,35 @@ window.FolioApp = (() => {
         root.querySelector('#ex-go').addEventListener('click', async () => {
           const format = root.querySelector('#ex-format').value;
           const includeCovers = root.querySelector('#ex-covers').checked;
-          await updateSetting('exportIncludeCovers', includeCovers);
-          const res = await window.folioAPI.exportFile(format, includeCovers);
-          if (!res.canceled) {
-            closeModal();
-            showToast(`Exportiert nach ${res.filePath}`, 'success');
+          try {
+            await updateSetting('exportIncludeCovers', includeCovers);
+            const res = await window.folioAPI.exportFile(format, includeCovers);
+            if (!res.canceled) {
+              closeModal();
+              showToast(`Exportiert nach ${res.filePath}`, 'success');
+            }
+          } catch (err) {
+            showToast(`Export fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
           }
         });
         root.querySelector('#ex-json-save').addEventListener('click', async () => {
-          const res = await window.folioAPI.exportJSONBackup();
-          if (!res.canceled) showToast(`JSON-Backup gespeichert.`, 'success');
+          try {
+            const res = await window.folioAPI.exportJSONBackup();
+            if (!res.canceled) showToast('JSON-Backup gespeichert.', 'success');
+          } catch (err) {
+            showToast(`Backup fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
+          }
         });
         root.querySelector('#ex-json-load').addEventListener('click', async () => {
-          const res = await window.folioAPI.importJSONBackup();
-          if (!res.canceled) {
-            closeModal();
-            await reloadState();
-            showToast(`${res.bookCount} Bücher aus Backup wiederhergestellt.`, 'success');
+          try {
+            const res = await window.folioAPI.importJSONBackup();
+            if (!res.canceled) {
+              closeModal();
+              await reloadState();
+              showToast(`${res.bookCount} Bücher aus Backup wiederhergestellt.`, 'success');
+            }
+          } catch (err) {
+            showToast(`Wiederherstellung fehlgeschlagen: ${err.message || 'Ungültige Backup-Datei'}`, 'error');
           }
         });
       }
@@ -1223,7 +1273,12 @@ window.FolioApp = (() => {
       }
 
       if (!isEditingText && !document.getElementById('modal-root').innerHTML) {
-        if (e.key === ' ' && state.selectedBookIds.size === 1) {
+        const now = Date.now();
+        if (hidBuffer && now - hidLastTime > 180) {
+          hidBuffer = '';
+        }
+
+        if (e.key === ' ' && state.selectedBookIds.size === 1 && !hidBuffer) {
           e.preventDefault();
           openSynopsisModal(Array.from(state.selectedBookIds)[0]);
           return;
@@ -1240,8 +1295,7 @@ window.FolioApp = (() => {
         }
 
         // Global HID Scanner Burst Capture
-        if (state.settings.isScannerArmed !== false) {
-          const now = Date.now();
+        if (state.settings.isScannerArmed !== false && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const hasActiveBurst = hidBuffer.length > 0 && (now - hidLastTime <= 180);
           if (!hasActiveBurst) hidBuffer = '';
           hidLastTime = now;
@@ -1249,6 +1303,7 @@ window.FolioApp = (() => {
           if (isValidChar) {
             hidBuffer += e.key;
           } else if (e.key === 'Enter' && hidBuffer.replace(/[^0-9Xx]/g, '').length >= 10) {
+            e.preventDefault();
             const scanned = hidBuffer;
             hidBuffer = '';
             submitScan(scanned);
@@ -1257,17 +1312,29 @@ window.FolioApp = (() => {
       }
     });
 
-    window.folioAPI.onMenuAction((action) => {
+    window.folioAPI.onMenuAction(async (action) => {
       if (action === 'open-export') openExportModal();
       else if (action === 'open-online-search') openOnlineSearchModal();
       else if (action === 'open-batch-import') openBatchImportModal();
       else if (action === 'open-settings') selectNav('settings');
       else if (action === 'check-updates') checkUpdates(true);
-      else if (action === 'backup-json') window.folioAPI.exportJSONBackup();
-      else if (action === 'restore-json') {
-        window.folioAPI.importJSONBackup().then((res) => {
-          if (res && !res.canceled) reloadState();
-        });
+      else if (action === 'backup-json') {
+        try {
+          const res = await window.folioAPI.exportJSONBackup();
+          if (res && !res.canceled) showToast('JSON-Backup gespeichert.', 'success');
+        } catch (err) {
+          showToast(`Backup fehlgeschlagen: ${err.message || 'Unbekannter Fehler'}`, 'error');
+        }
+      } else if (action === 'restore-json') {
+        try {
+          const res = await window.folioAPI.importJSONBackup();
+          if (res && !res.canceled) {
+            await reloadState();
+            showToast(`${res.bookCount} Bücher aus Backup wiederhergestellt.`, 'success');
+          }
+        } catch (err) {
+          showToast(`Wiederherstellung fehlgeschlagen: ${err.message || 'Ungültige Backup-Datei'}`, 'error');
+        }
       }
     });
 

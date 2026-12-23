@@ -110,8 +110,24 @@ window.FolioViewsBooks = (() => {
   }
 
   function render(container, state, allBooksInScope, filteredBooks) {
+    const activeEl = document.activeElement;
+    const restoreFilterFocus = activeEl && activeEl.id === 'filter-title';
+    const filterSelStart = restoreFilterFocus ? activeEl.selectionStart : null;
+    const filterSelEnd = restoreFilterFocus ? activeEl.selectionEnd : null;
+
     container.innerHTML = '';
-    container.appendChild(renderFilterBar(state, allBooksInScope, filteredBooks));
+    const filterBar = renderFilterBar(state, allBooksInScope, filteredBooks);
+    container.appendChild(filterBar);
+
+    if (restoreFilterFocus) {
+      const input = filterBar.querySelector('#filter-title');
+      if (input) {
+        input.focus();
+        if (filterSelStart !== null && filterSelEnd !== null) {
+          input.setSelectionRange(filterSelStart, filterSelEnd);
+        }
+      }
+    }
 
     const bulkBar = renderBulkBar(state, filteredBooks);
     if (bulkBar) container.appendChild(bulkBar);
@@ -175,6 +191,16 @@ window.FolioViewsBooks = (() => {
           e.stopPropagation();
           window.FolioApp.toggleFavorite(book.id);
         });
+        const listCoverImg = tr.querySelector('img.mini-cover');
+        if (listCoverImg) {
+          listCoverImg.addEventListener('error', () => {
+            const ph = document.createElement('div');
+            ph.className = 'mini-cover';
+            ph.style.cssText = 'display:flex;align-items:center;justify-content:center';
+            ph.textContent = '📖';
+            listCoverImg.replaceWith(ph);
+          });
+        }
         tr.addEventListener('click', (e) => window.FolioApp.handleBookClick(book.id, idx, filteredBooks, e));
         tr.addEventListener('dblclick', () => window.FolioApp.openBookDetailModal(book.id));
         tr.addEventListener('contextmenu', (e) => window.FolioApp.openBookContextMenu(book.id, e));
@@ -225,6 +251,15 @@ window.FolioViewsBooks = (() => {
         e.stopPropagation();
         window.FolioApp.toggleFavorite(book.id);
       });
+      const cardCoverImg = card.querySelector('.book-cover-box img');
+      if (cardCoverImg) {
+        cardCoverImg.addEventListener('error', () => {
+          const ph = document.createElement('div');
+          ph.className = 'book-cover-placeholder';
+          ph.innerHTML = `<span style="font-size:26px">${window.FolioIcons.get(cat.symbolName)}</span><span>${escapeHtml(book.title)}</span>`;
+          cardCoverImg.replaceWith(ph);
+        });
+      }
       card.addEventListener('click', (e) => window.FolioApp.handleBookClick(book.id, idx, filteredBooks, e));
       card.addEventListener('dblclick', () => window.FolioApp.openBookDetailModal(book.id));
       card.addEventListener('contextmenu', (e) => window.FolioApp.openBookContextMenu(book.id, e));

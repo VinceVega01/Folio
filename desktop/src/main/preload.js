@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('folioAPI', {
   pickFolder: () => ipcRenderer.invoke('folio:pick-folder'),
   runAutoBackupNow: () => ipcRenderer.invoke('folio:run-autobackup-now'),
   pickCustomSound: () => ipcRenderer.invoke('folio:pick-custom-sound'),
+  deleteCustomSound: (filename) => ipcRenderer.invoke('folio:delete-custom-sound', filename),
   openExternal: (url) => ipcRenderer.invoke('folio:open-external', url),
   openDataDir: () => ipcRenderer.invoke('folio:open-data-dir'),
   checkUpdates: () => ipcRenderer.invoke('folio:check-updates'),

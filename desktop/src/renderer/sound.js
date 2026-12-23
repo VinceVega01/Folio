@@ -11,6 +11,9 @@ window.FolioSound = (() => {
   function tone(freq, durationMs, delayMs = 0, type = 'sine', volume = 0.16) {
     const audio = getCtx();
     if (!audio) return;
+    if (audio.state === 'suspended') {
+      audio.resume().catch(() => {});
+    }
     const now = audio.currentTime + delayMs / 1000;
     const osc = audio.createOscillator();
     const gain = audio.createGain();

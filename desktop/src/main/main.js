@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, screen, nativeTheme } = require('electron');
 const { pathToFileURL } = require('url');
 
 const pkg = require('../../package.json');
@@ -18,6 +18,25 @@ const constants = require('../core/constants');
 let mainWindow = null;
 let db = null;
 let autoBackupDebounceTimer = null;
+let windowStateSaveTimer = null;
+
+if (process.platform === 'linux') {
+  if (!app.commandLine.hasSwitch('ozone-platform') && !app.commandLine.hasSwitch('ozone-platform-hint')) {
+    app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+  });
+}
 
 // Register custom protocol for fast local cover & sound loading
 protocol.registerSchemesAsPrivileged([
@@ -27,13 +46,24 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
-      corsEnabled: true
+      corsEnabled: true,
+      stream: true
     }
   }
 ]);
 
 function getDataDirectory() {
   return path.join(app.getPath('appData'), 'Folio');
+}
+
+function getDefaultDocumentsDir() {
+  try {
+    const docs = app.getPath('documents');
+    if (docs && fs.existsSync(docs)) return docs;
+  } catch {
+    // fallback below
+  }
+  return app.getPath('home');
 }
 
 function broadcastStateChanged() {
@@ -50,26 +80,88 @@ function scheduleAutoBackupIfNeeded() {
 
   if (autoBackupDebounceTimer) clearTimeout(autoBackupDebounceTimer);
   autoBackupDebounceTimer = setTimeout(() => {
+    autoBackupDebounceTimer = null;
+    if (!db) return;
+    const latestSettings = db.loadSettings();
+    const latestCfg = latestSettings.autoBackup || {};
+    if (!latestCfg.enabled || !latestCfg.folderPath || latestCfg.frequency !== 'on_change') return;
     try {
-      const result = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
-      settings.autoBackup.lastBackupAt = result.backupAt;
-      settings.autoBackup.lastBackupStatus = `Gesichert (${result.bookCount} Bücher)`;
-      db.saveSettings(settings);
+      const result = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings: latestSettings });
+      latestSettings.autoBackup.lastBackupAt = result.backupAt;
+      latestSettings.autoBackup.lastBackupStatus = `Gesichert (${result.bookCount} Bücher)`;
+      db.saveSettings(latestSettings);
       broadcastStateChanged();
     } catch (err) {
-      settings.autoBackup.lastBackupStatus = `Fehler: ${err.message}`;
-      db.saveSettings(settings);
+      latestSettings.autoBackup.lastBackupStatus = `Fehler: ${err.message}`;
+      db.saveSettings(latestSettings);
     }
   }, 3000);
 }
 
+function resolveInitialWindowBounds(saved) {
+  const defaults = { width: 1280, height: 820, isMaximized: false };
+  if (!saved || typeof saved !== 'object') return defaults;
+  const width = Math.max(960, Math.min(3840, Number(saved.width) || defaults.width));
+  const height = Math.max(640, Math.min(2160, Number(saved.height) || defaults.height));
+  const isMaximized = Boolean(saved.isMaximized);
+
+  if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    const visible = screen.getAllDisplays().some((d) => {
+      const wa = d.workArea;
+      const right = saved.x + width;
+      const bottom = saved.y + height;
+      return right > wa.x + 80 && saved.x < wa.x + wa.width - 80 && bottom > wa.y + 80 && saved.y < wa.y + wa.height - 80;
+    });
+    if (visible) {
+      return { width, height, x: Math.round(saved.x), y: Math.round(saved.y), isMaximized };
+    }
+  }
+  return { width, height, isMaximized };
+}
+
+function saveCurrentWindowState() {
+  if (!db || !mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    const isMaximized = mainWindow.isMaximized();
+    const bounds = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+    const settings = db.loadSettings();
+    settings.windowState = {
+      width: bounds.width,
+      height: bounds.height,
+      x: bounds.x,
+      y: bounds.y,
+      isMaximized
+    };
+    db.saveSettings(settings);
+  } catch {
+    // ignore window state persistence failure
+  }
+}
+
+function scheduleSaveWindowState() {
+  if (windowStateSaveTimer) clearTimeout(windowStateSaveTimer);
+  windowStateSaveTimer = setTimeout(() => {
+    windowStateSaveTimer = null;
+    saveCurrentWindowState();
+  }, 400);
+}
+
 function createWindow() {
   const iconPath = path.join(__dirname, '../../assets/icon.png');
+  const settings = db ? db.loadSettings() : {};
+  const initialBounds = resolveInitialWindowBounds(settings.windowState);
+  const preferDark = settings.theme === 'dark' || (settings.theme !== 'light' && nativeTheme.shouldUseDarkColors);
+
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    ...(Number.isFinite(initialBounds.x) && Number.isFinite(initialBounds.y)
+      ? { x: initialBounds.x, y: initialBounds.y }
+      : {}),
     minWidth: 960,
     minHeight: 640,
+    show: false,
+    backgroundColor: preferDark ? '#12151d' : '#f4f5f8',
     title: 'Folio',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
@@ -77,6 +169,28 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
+    }
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (initialBounds.isMaximized) mainWindow.maximize();
+    mainWindow.show();
+  });
+
+  mainWindow.on('resize', scheduleSaveWindowState);
+  mainWindow.on('move', scheduleSaveWindowState);
+  mainWindow.on('maximize', scheduleSaveWindowState);
+  mainWindow.on('unmaximize', scheduleSaveWindowState);
+  mainWindow.on('close', saveCurrentWindowState);
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://')) {
+      event.preventDefault();
     }
   });
 
@@ -497,15 +611,8 @@ function registerIPC() {
     if (enriched.coverBuffer) {
       coverFilename = db.saveCoverBuffer(id, enriched.coverBuffer);
     } else if (enriched.coverURL) {
-      try {
-        const resp = await fetch(enriched.coverURL);
-        if (resp.ok) {
-          const buf = Buffer.from(await resp.arrayBuffer());
-          if (buf.length > 1500) coverFilename = db.saveCoverBuffer(id, buf);
-        }
-      } catch {
-        // ignore cover failure
-      }
+      const buf = await metadataService.downloadImageBuffer(enriched.coverURL);
+      if (buf) coverFilename = db.saveCoverBuffer(id, buf);
     }
 
     const cat = enriched.bookType || 'sonstiges';
@@ -550,14 +657,28 @@ function registerIPC() {
 
   ipcMain.handle('folio:rename-series', (_, { oldSeriesKey, newSeriesName }) => {
     const cleanNew = String(newSeriesName || '').trim();
-    if (!cleanNew) return false;
+    if (!cleanNew) return { renamed: false, newSeriesKey: oldSeriesKey };
+    const newSeriesKey = volumeParser.seriesKey(cleanNew) || oldSeriesKey;
     const all = db.fetchAllBooks();
     const affected = all
       .filter((b) => volumeParser.seriesKey(b.seriesName) === oldSeriesKey)
       .map((b) => ({ ...b, seriesName: cleanNew, updatedAt: new Date().toISOString() }));
     db.upsertBooks(affected);
+
+    if (newSeriesKey !== oldSeriesKey) {
+      const allMeta = db.fetchAllSeriesMeta();
+      const oldMeta = allMeta.find((m) => m.seriesKey === oldSeriesKey);
+      const targetMeta = allMeta.find((m) => m.seriesKey === newSeriesKey);
+      if (oldMeta) {
+        if (!targetMeta) {
+          db.upsertSeriesMeta({ ...oldMeta, seriesKey: newSeriesKey, displayName: cleanNew });
+        }
+        db.deleteSeriesMeta(oldSeriesKey);
+      }
+    }
+
     scheduleAutoBackupIfNeeded();
-    return true;
+    return { renamed: true, newSeriesKey };
   });
 
   ipcMain.handle('folio:lookup-series-total', async (_, { seriesName, bookType }) => {
@@ -615,7 +736,7 @@ function registerIPC() {
     const ext = extMap[format] || 'csv';
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       title: 'Sammlung exportieren',
-      defaultPath: path.join(app.getPath('documents'), `Folio-Sammlung.${ext}`),
+      defaultPath: path.join(getDefaultDocumentsDir(), `Folio-Sammlung.${ext}`),
       filters: [{ name: labelMap[format] || 'Export', extensions: [ext] }]
     });
     if (canceled || !filePath) return { canceled: true };
@@ -656,7 +777,7 @@ function registerIPC() {
   ipcMain.handle('folio:export-json-backup', async () => {
     const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
       title: 'JSON-Backup speichern',
-      defaultPath: path.join(app.getPath('documents'), `Folio-Backup-${new Date().toISOString().slice(0, 10)}.json`),
+      defaultPath: path.join(getDefaultDocumentsDir(), `Folio-Backup-${new Date().toISOString().slice(0, 10)}.json`),
       filters: [{ name: 'Folio JSON-Backup', extensions: ['json'] }]
     });
     if (canceled || !filePath) return { canceled: true };
@@ -728,6 +849,22 @@ function registerIPC() {
     return { filename: destName, originalName: path.basename(src) };
   });
 
+  ipcMain.handle('folio:delete-custom-sound', (_, filename) => {
+    if (!filename || typeof filename !== 'string') return false;
+    const safeName = path.basename(filename);
+    if (!safeName || safeName === '.' || safeName === '..') return false;
+    const target = path.join(db.soundsDirectory, safeName);
+    if (fs.existsSync(target)) {
+      try {
+        fs.unlinkSync(target);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
   ipcMain.handle('folio:open-external', (_, rawUrl) => {
     try {
       const parsed = new URL(rawUrl);
@@ -741,13 +878,14 @@ function registerIPC() {
     return false;
   });
 
-  ipcMain.handle('folio:open-data-dir', () => {
-    shell.openPath(db.appSupportDirectory);
-    return true;
+  ipcMain.handle('folio:open-data-dir', async () => {
+    const err = await shell.openPath(db.appSupportDirectory);
+    return { ok: !err, error: err || '' };
   });
 
   ipcMain.handle('folio:check-updates', async () => {
-    return updater.checkLatestRelease(pkg.version, process.platform);
+    const linuxPackageType = process.platform === 'linux' ? updater.detectLinuxPackageType() : undefined;
+    return updater.checkLatestRelease(pkg.version, process.platform, { linuxPackageType });
   });
 
   ipcMain.handle('folio:missing-volumes-text', () => {
@@ -756,44 +894,55 @@ function registerIPC() {
   });
 }
 
-app.whenReady().then(async () => {
-  db = new BookDatabase(getDataDirectory());
-  await db.open();
+if (gotSingleInstanceLock) {
+  app.whenReady().then(async () => {
+    db = new BookDatabase(getDataDirectory());
+    await db.open();
 
-  protocol.handle('folio-media', (request) => {
-    const url = new URL(request.url);
-    const kind = url.hostname;
-    const filename = path.basename(decodeURIComponent(url.pathname));
-    const baseDir = kind === 'sounds' ? db.soundsDirectory : db.coversDirectory;
-    const target = path.join(baseDir, filename);
-    if (!fs.existsSync(target)) {
-      return new Response('Not found', { status: 404 });
+    protocol.handle('folio-media', (request) => {
+      try {
+        const url = new URL(request.url);
+        const kind = url.hostname;
+        const decoded = decodeURIComponent(url.pathname);
+        const filename = path.basename(decoded);
+        if (!filename || filename === '.' || filename === '..') {
+          return new Response('Bad request', { status: 400 });
+        }
+        const baseDir = kind === 'sounds' ? db.soundsDirectory : db.coversDirectory;
+        const target = path.join(baseDir, filename);
+        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+          return new Response('Not found', { status: 404 });
+        }
+        return net.fetch(pathToFileURL(target).toString());
+      } catch {
+        return new Response('Bad request', { status: 400 });
+      }
+    });
+
+    registerIPC();
+    createWindow();
+
+    const settings = db.loadSettings();
+    if (autoBackup.shouldRunScheduledBackup(settings.autoBackup)) {
+      try {
+        const res = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
+        settings.autoBackup.lastBackupAt = res.backupAt;
+        settings.autoBackup.lastBackupStatus = `Gesichert (${res.bookCount} Bücher)`;
+        db.saveSettings(settings);
+      } catch {
+        // ignore startup backup error
+      }
     }
-    return net.fetch(pathToFileURL(target).toString());
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
   });
-
-  registerIPC();
-  createWindow();
-
-  const settings = db.loadSettings();
-  if (autoBackup.shouldRunScheduledBackup(settings.autoBackup)) {
-    try {
-      const res = autoBackup.runAutoBackup({ db, appVersion: pkg.version, settings });
-      settings.autoBackup.lastBackupAt = res.backupAt;
-      settings.autoBackup.lastBackupStatus = `Gesichert (${res.bookCount} Bücher)`;
-      db.saveSettings(settings);
-    } catch {
-      // ignore startup backup error
-    }
-  }
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
-});
+}
 
 app.on('before-quit', () => {
   if (autoBackupDebounceTimer) clearTimeout(autoBackupDebounceTimer);
+  if (windowStateSaveTimer) clearTimeout(windowStateSaveTimer);
   if (db) {
     try {
       const settings = db.loadSettings();

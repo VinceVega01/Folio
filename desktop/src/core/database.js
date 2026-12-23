@@ -199,6 +199,12 @@ class BookDatabase {
     };
   }
 
+  static toOptionalNumber(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+  }
+
   static toUnixSeconds(isoOrDate) {
     if (typeof isoOrDate === 'number') return isoOrDate;
     const ms = isoOrDate ? Date.parse(isoOrDate) : Date.now();
@@ -263,11 +269,11 @@ class BookDatabase {
         book.publisher || '',
         book.publishedYear || '',
         book.language || '',
-        book.pageCount !== null && book.pageCount !== undefined ? Number(book.pageCount) : null,
+        BookDatabase.toOptionalNumber(book.pageCount),
         book.categoryID || book.bookType || 'sonstiges',
         book.seriesName || '',
-        book.volumeNumber !== null && book.volumeNumber !== undefined ? Number(book.volumeNumber) : null,
-        book.volumeEndNumber !== null && book.volumeEndNumber !== undefined ? Number(book.volumeEndNumber) : null,
+        BookDatabase.toOptionalNumber(book.volumeNumber),
+        BookDatabase.toOptionalNumber(book.volumeEndNumber),
         Math.max(1, Number(book.quantity) || 1),
         book.coverURL || '',
         book.coverFilename || '',
@@ -357,9 +363,7 @@ class BookDatabase {
       [
         meta.seriesKey,
         meta.displayName || '',
-        meta.expectedTotalVolumes !== null && meta.expectedTotalVolumes !== undefined
-          ? Number(meta.expectedTotalVolumes)
-          : null,
+        BookDatabase.toOptionalNumber(meta.expectedTotalVolumes),
         meta.isCompletedSeries ? 1 : 0,
         meta.notes || ''
       ]
@@ -428,15 +432,23 @@ class BookDatabase {
   }
 
   deleteCategory(categoryId, fallbackCategoryId = 'sonstiges') {
+    const active = this.fetchCategories(false);
+    if (active.length <= 1) return false;
     const rows = this.queryAll('SELECT is_built_in FROM categories WHERE id = ?;', [categoryId]);
-    if (rows.length === 0) return;
+    if (rows.length === 0) return false;
     const isBuiltIn = Boolean(Number(rows[0].is_built_in));
+    let targetFallback = fallbackCategoryId;
+    if (!targetFallback || targetFallback === categoryId || !active.some((c) => c.id === targetFallback)) {
+      const alt = active.find((c) => c.id !== categoryId);
+      if (!alt) return false;
+      targetFallback = alt.id;
+    }
 
     this.db.run('BEGIN TRANSACTION;');
     try {
       this.exec(
         `UPDATE books SET book_type = ?, default_category_id = CASE WHEN default_category_id = ? THEN ? ELSE default_category_id END WHERE book_type = ?;`,
-        [fallbackCategoryId, categoryId, fallbackCategoryId, categoryId]
+        [targetFallback, categoryId, targetFallback, categoryId]
       );
       if (isBuiltIn) {
         this.exec('UPDATE categories SET is_deleted = 1 WHERE id = ?;', [categoryId]);
@@ -449,6 +461,7 @@ class BookDatabase {
       throw err;
     }
     this.persist();
+    return true;
   }
 
   restoreBuiltInCategories() {

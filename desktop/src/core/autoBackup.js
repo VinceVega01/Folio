@@ -84,7 +84,9 @@ function shouldRunScheduledBackup(cfg) {
   if (!cfg || !cfg.enabled || !cfg.folderPath) return false;
   if (cfg.frequency !== 'daily' && cfg.frequency !== 'weekly') return false;
   if (!cfg.lastBackupAt) return true;
-  const elapsedMs = Date.now() - Date.parse(cfg.lastBackupAt);
+  const lastMs = Date.parse(cfg.lastBackupAt);
+  if (!Number.isFinite(lastMs)) return true;
+  const elapsedMs = Date.now() - lastMs;
   const threshold = cfg.frequency === 'weekly' ? 7 * 24 * 3600 * 1000 : 24 * 3600 * 1000;
   return elapsedMs >= threshold;
 }

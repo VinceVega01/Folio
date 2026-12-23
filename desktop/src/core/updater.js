@@ -31,7 +31,15 @@ function isVersionNewer(remote, local) {
   return lPre && !rPre;
 }
 
-function selectAssetForPlatform(assets, platform = process.platform) {
+function detectLinuxPackageType(env = process.env, execPath = process.execPath) {
+  if (env && env.APPIMAGE) return 'appimage';
+  if (typeof execPath === 'string' && (execPath.startsWith('/opt/') || execPath.startsWith('/usr/'))) {
+    return 'deb';
+  }
+  return 'appimage';
+}
+
+function selectAssetForPlatform(assets, platform = process.platform, options = {}) {
   const list = Array.isArray(assets) ? assets : [];
   const valid = list.filter((a) => {
     const name = String(a.name || '').toLowerCase();
@@ -47,6 +55,14 @@ function selectAssetForPlatform(assets, platform = process.platform) {
   }
 
   if (platform === 'linux') {
+    const pkgType = options && options.linuxPackageType === 'deb' ? 'deb' : 'appimage';
+    if (pkgType === 'deb') {
+      return (
+        valid.find((a) => /linux.*\.deb$/i.test(a.name || '')) ||
+        valid.find((a) => /linux.*\.appimage$/i.test(a.name || '')) ||
+        null
+      );
+    }
     return (
       valid.find((a) => /linux.*\.appimage$/i.test(a.name || '')) ||
       valid.find((a) => /linux.*\.deb$/i.test(a.name || '')) ||
@@ -64,7 +80,7 @@ function selectAssetForPlatform(assets, platform = process.platform) {
   );
 }
 
-function parseLatestReleaseJSON(json, platform = process.platform) {
+function parseLatestReleaseJSON(json, platform = process.platform, options = {}) {
   if (!json || !json.tag_name) return null;
   const tagName = String(json.tag_name);
   const version = normalizedVersion(tagName);
@@ -72,7 +88,7 @@ function parseLatestReleaseJSON(json, platform = process.platform) {
   const releaseNotes = String(json.body || '').trim();
   const htmlURL = json.html_url || RELEASES_PAGE_URL;
   const publishedAt = json.published_at || null;
-  const asset = selectAssetForPlatform(json.assets, platform);
+  const asset = selectAssetForPlatform(json.assets, platform, options);
 
   return {
     tagName,
@@ -87,7 +103,7 @@ function parseLatestReleaseJSON(json, platform = process.platform) {
   };
 }
 
-async function checkLatestRelease(currentVersion, platform = process.platform) {
+async function checkLatestRelease(currentVersion, platform = process.platform, options = {}) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
@@ -107,7 +123,7 @@ async function checkLatestRelease(currentVersion, platform = process.platform) {
       return { status: 'failed', error: `GitHub-Abfrage fehlgeschlagen (HTTP ${resp.status}).` };
     }
     const json = await resp.json();
-    const release = parseLatestReleaseJSON(json, platform);
+    const release = parseLatestReleaseJSON(json, platform, options);
     if (!release) {
       return { status: 'failed', error: 'GitHub-Release-Daten konnten nicht gelesen werden.' };
     }
@@ -123,6 +139,7 @@ async function checkLatestRelease(currentVersion, platform = process.platform) {
 module.exports = {
   normalizedVersion,
   isVersionNewer,
+  detectLinuxPackageType,
   selectAssetForPlatform,
   parseLatestReleaseJSON,
   checkLatestRelease

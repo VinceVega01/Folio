@@ -145,7 +145,12 @@ window.FolioViewsSettings = (() => {
       </div>
     `;
 
-    container.querySelector('#set-open-data').addEventListener('click', () => window.folioAPI.openDataDir());
+    container.querySelector('#set-open-data').addEventListener('click', async () => {
+      const res = await window.folioAPI.openDataDir();
+      if (res && res.ok === false && res.error) {
+        window.FolioApp.showToast(`Ordner konnte nicht geöffnet werden: ${res.error}`, 'error');
+      }
+    });
     container.querySelector('#set-check-updates').addEventListener('click', () => window.FolioApp.checkUpdates(true));
     container.querySelector('#set-feedback').addEventListener('click', () => window.folioAPI.openExternal(state.constants.FEEDBACK_URL));
 
@@ -172,12 +177,20 @@ window.FolioViewsSettings = (() => {
       btn.addEventListener('click', async () => {
         const res = await window.folioAPI.pickCustomSound();
         if (!res) return;
+        const old = snd.customFiles && snd.customFiles[btn.dataset.ev];
+        if (old && old.filename && old.filename !== res.filename) {
+          await window.folioAPI.deleteCustomSound(old.filename);
+        }
         const nextCustom = { ...(snd.customFiles || {}), [btn.dataset.ev]: res };
         await window.FolioApp.updateSetting('soundSettings', { ...snd, customFiles: nextCustom });
       });
     });
     container.querySelectorAll('.snd-clear').forEach((btn) => {
       btn.addEventListener('click', async () => {
+        const old = snd.customFiles && snd.customFiles[btn.dataset.ev];
+        if (old && old.filename) {
+          await window.folioAPI.deleteCustomSound(old.filename);
+        }
         const nextCustom = { ...(snd.customFiles || {}) };
         delete nextCustom[btn.dataset.ev];
         await window.FolioApp.updateSetting('soundSettings', { ...snd, customFiles: nextCustom });

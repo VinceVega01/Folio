@@ -1839,6 +1839,7 @@ module.exports = {
   extractPrintCandidates,
   selectBestISBN,
   cleanSynopsisHTML,
+  downloadImageBuffer,
   lookupByISBN,
   searchOnline,
   fetchSynopsis,

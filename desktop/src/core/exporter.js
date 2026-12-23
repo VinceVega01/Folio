@@ -6,11 +6,26 @@ const { LOOKUP_STATUS_LABELS } = require('./constants');
 
 function xmlEscape(str) {
   return String(str ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function detectImageFormat(buf) {
+  if (
+    Buffer.isBuffer(buf) &&
+    buf.length >= 4 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  return { ext: 'jpg', mime: 'image/jpeg' };
 }
 
 function escapeCSV(value) {
@@ -134,7 +149,7 @@ function exportCSV({ books, toPath, includeCovers = false, coverPathProvider = n
     if (!src || !fs.existsSync(src)) continue;
     if (exportedCount === 0) fs.mkdirSync(coverFolderDir, { recursive: true });
     const ext = (path.extname(src) || '.jpg').toLowerCase();
-    const rawStem = book.isbn ? book.isbn : sanitizedFilename(book.title) || book.id;
+    const rawStem = sanitizedFilename(book.isbn) || sanitizedFilename(book.title) || sanitizedFilename(book.id) || 'cover';
     let candidate = `${rawStem}${ext}`;
     let suffix = 2;
     while (usedNames.has(candidate.toLowerCase())) {
@@ -168,8 +183,9 @@ function buildSheetsData(books, seriesGroups, { includeCovers = false, coverBuff
     if (includeCovers && typeof coverBufferProvider === 'function') {
       const buf = coverBufferProvider(b);
       if (buf && buf.length > 0) {
-        const mediaName = `cover_${String(idx + 1).padStart(4, '0')}.jpg`;
-        media.push({ name: mediaName, data: buf, rowIndex: idx + 1 });
+        const imgFmt = detectImageFormat(buf);
+        const mediaName = `cover_${String(idx + 1).padStart(4, '0')}.${imgFmt.ext}`;
+        media.push({ name: mediaName, data: buf, mime: imgFmt.mime, rowIndex: idx + 1 });
         imageRef = mediaName;
       }
     }
@@ -218,7 +234,7 @@ function buildSheetsData(books, seriesGroups, { includeCovers = false, coverBuff
   return {
     media,
     sheets: [
-      { name: 'Inventar', headers: invHeaders, rows: invRows, hasImages: includeCovers },
+      { name: 'Inventar', headers: invHeaders, rows: invRows, hasImages: includeCovers && media.length > 0 },
       { name: 'Reihen & Lücken', headers: seriesHeaders, rows: seriesRows, hasImages: false },
       { name: 'Fehlende Bände', headers: missingHeaders, rows: missingRows, hasImages: false }
     ]
@@ -236,7 +252,7 @@ function makeODS(books, seriesGroups, opts = {}) {
     '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>'
   ];
   for (const m of wb.media) {
-    manifestEntries.push(`<manifest:file-entry manifest:full-path="Pictures/${xmlEscape(m.name)}" manifest:media-type="image/jpeg"/>`);
+    manifestEntries.push(`<manifest:file-entry manifest:full-path="Pictures/${xmlEscape(m.name)}" manifest:media-type="${xmlEscape(m.mime || 'image/jpeg')}"/>`);
   }
 
   const manifestXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -331,6 +347,7 @@ function makeXLSX(books, seriesGroups, opts = {}) {
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
   <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   ${contentTypesOverrides}
