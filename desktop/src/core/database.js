@@ -535,6 +535,7 @@ class BookDatabase {
       onlineSearchLanguage: 'de',
       preferredBookStore: 'amazon',
       exportIncludeCovers: true,
+      autoUpdateInstall: true,
       theme: 'system',
       soundSettings: {
         accepted: 'beep',

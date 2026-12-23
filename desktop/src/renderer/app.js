@@ -13,6 +13,8 @@ window.FolioApp = (() => {
     platform: 'linux',
     arch: 'x64',
     dataDirectory: '',
+    updateCapabilities: { mode: 'manual', canAutoInstall: false, canBackgroundInstall: false },
+    pendingRelaunchUpdate: null,
     books: [],
     seriesMeta: [],
     categories: [],
@@ -43,6 +45,8 @@ window.FolioApp = (() => {
   let hidLastTime = 0;
   let activeModalCloseCb = null;
   let bannerDismissed = false;
+  let updateBannerDismissed = false;
+  let updateProgressInFlight = false;
 
   function applyTheme() {
     const t = state.settings.theme || 'system';
@@ -136,6 +140,7 @@ window.FolioApp = (() => {
     if (brandBadge) brandBadge.classList.toggle('hidden', !isExperimental);
     const expBanner = document.getElementById('experimental-banner');
     if (expBanner) expBanner.classList.toggle('hidden', !isExperimental || bannerDismissed);
+    syncUpdateReadyBanner();
     const armBtn = document.getElementById('btn-arm-scanner');
     const armed = state.settings.isScannerArmed !== false;
     armBtn.classList.toggle('armed', armed);
@@ -1139,26 +1144,227 @@ window.FolioApp = (() => {
     });
   }
 
+  function formatBytes(bytes) {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
+  function syncUpdateReadyBanner() {
+    const banner = document.getElementById('update-ready-banner');
+    const textEl = document.getElementById('update-ready-text');
+    const pill = document.getElementById('version-pill');
+    const pending = state.pendingRelaunchUpdate;
+
+    if (banner && textEl) {
+      if (pending && !updateBannerDismissed) {
+        const verifiedSuffix = pending.sha256Verified ? ' (SHA-256 geprüft)' : '';
+        textEl.textContent = `✨ Update ${pending.tagName || `v${pending.version}`} installiert${verifiedSuffix} — bereit zum Neustart.`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+    if (pill && pending) {
+      pill.textContent = `↻ Update ${pending.tagName || `v${pending.version}`} — Neu starten`;
+      pill.title = 'Klicken zum Neustarten in die neue Version';
+    }
+  }
+
+  async function relaunchUpdatedApp() {
+    await window.folioAPI.relaunchUpdated();
+  }
+
+  function openUpdateModal(r) {
+    const caps = state.updateCapabilities || {};
+    const canInstall = Boolean(caps.canAutoInstall && r.assetDownloadURL);
+    const sizeText = formatBytes(r.assetSizeBytes);
+    const installBtnLabel = caps.mode === 'win32-installer'
+      ? 'Herunterladen & Installer starten'
+      : 'Jetzt installieren & neu starten';
+    const modeHint = caps.mode === 'linux-deb'
+      ? 'Systemweite .deb-Installation — fragt einmalig dein System-Passwort (pkexec) ab.'
+      : caps.mode === 'linux-appimage'
+        ? 'AppImage wird direkt aktualisiert inkl. Desktop-Verknüpfungen.'
+        : caps.mode === 'win32-installer'
+          ? 'Lädt das Setup herunter, prüft SHA-256 und startet den Installer.'
+          : '';
+
+    let unsubProgress = null;
+
+    openModal({
+      title: `Update verfügbar: ${r.title}`,
+      bodyHtml: `
+        <p style="margin-top:0;margin-bottom:8px">Aktuelle Version: <strong>v${escapeHtml(state.appVersion)}</strong> → Neu: <strong>${escapeHtml(r.tagName)}</strong></p>
+        <div class="update-meta-row">
+          ${r.assetName ? `<span class="update-chip">📦 ${escapeHtml(r.assetName)}</span>` : ''}
+          ${sizeText ? `<span class="update-chip">💾 ${escapeHtml(sizeText)}</span>` : ''}
+          ${r.checksumAssetURL ? '<span class="update-chip verified">🔒 SHA-256-Verifikation aktiv</span>' : ''}
+        </div>
+        ${modeHint ? `<p style="margin:0 0 10px;font-size:12px;color:var(--text-muted)">${escapeHtml(modeHint)}</p>` : ''}
+        <div style="white-space:pre-wrap;background:var(--bg-app);padding:10px;border-radius:8px;font-size:12.5px;max-height:230px;overflow-y:auto">${escapeHtml(r.releaseNotes || 'Keine Release Notes.')}</div>
+        <div id="up-progress-wrap" class="update-progress-wrap hidden">
+          <div id="up-progress-status" style="font-size:12.5px;font-weight:600;margin-bottom:6px">Bereite Update vor …</div>
+          <div class="progress-track"><div id="up-progress-bar" class="progress-fill" style="width:0%"></div></div>
+        </div>
+        <div id="up-error-box" style="margin-top:10px;font-size:12.5px;color:var(--danger)" class="hidden"></div>
+      `,
+      footerHtml: `
+        <button class="btn" id="up-later">Später</button>
+        <button class="btn" id="up-github">Auf GitHub öffnen</button>
+        ${canInstall ? `<button class="btn primary" id="up-install">${escapeHtml(installBtnLabel)}</button>` : ''}
+      `,
+      onClose: () => {
+        if (unsubProgress) {
+          unsubProgress();
+          unsubProgress = null;
+        }
+      },
+      onMount: (root) => {
+        const laterBtn = root.querySelector('#up-later');
+        const ghBtn = root.querySelector('#up-github');
+        const installBtn = root.querySelector('#up-install');
+        const progressWrap = root.querySelector('#up-progress-wrap');
+        const progressStatus = root.querySelector('#up-progress-status');
+        const progressBar = root.querySelector('#up-progress-bar');
+        const errorBox = root.querySelector('#up-error-box');
+
+        laterBtn.addEventListener('click', closeModal);
+        ghBtn.addEventListener('click', () => {
+          window.folioAPI.openExternal(r.assetDownloadURL || r.htmlURL);
+          closeModal();
+        });
+
+        unsubProgress = window.folioAPI.onUpdateProgress((p) => {
+          if (!p || !progressWrap) return;
+          progressWrap.classList.remove('hidden');
+          if (p.stage === 'downloading') {
+            const pct = Number.isFinite(p.percent) ? p.percent : 0;
+            const rec = formatBytes(p.receivedBytes);
+            const tot = formatBytes(p.totalBytes);
+            progressStatus.textContent = tot
+              ? `Lädt herunter … ${pct} % (${rec} / ${tot})`
+              : `Lädt herunter … ${rec}`;
+            progressBar.style.width = `${pct}%`;
+          } else if (p.stage === 'verifying') {
+            progressStatus.textContent = 'Prüfe SHA-256-Prüfsumme …';
+            progressBar.style.width = '100%';
+          } else if (p.stage === 'installing') {
+            progressStatus.textContent = caps.mode === 'linux-deb'
+              ? 'Installiere .deb-Paket (warte auf System-Passwort) …'
+              : 'Installiere Update …';
+            progressBar.style.width = '100%';
+          } else if (p.stage === 'ready') {
+            progressStatus.textContent = caps.mode === 'win32-installer'
+              ? 'Installer gestartet!'
+              : 'Update installiert — Folio startet neu …';
+            progressBar.style.width = '100%';
+          } else if (p.stage === 'error') {
+            progressStatus.textContent = 'Update fehlgeschlagen';
+          }
+        });
+
+        if (installBtn) {
+          installBtn.addEventListener('click', async () => {
+            installBtn.disabled = true;
+            laterBtn.disabled = true;
+            errorBox.classList.add('hidden');
+            progressWrap.classList.remove('hidden');
+            progressStatus.textContent = 'Starte Download …';
+            progressBar.style.width = '0%';
+            updateProgressInFlight = true;
+
+            try {
+              const res = await window.folioAPI.installUpdate(r, { silent: false, autoRelaunch: true });
+              if (res && (res.status === 'installed' || res.status === 'installer_launched')) {
+                if (res.status === 'installed') {
+                  state.pendingRelaunchUpdate = {
+                    version: res.version,
+                    tagName: res.tagName,
+                    execPath: res.installedPath,
+                    sha256Verified: res.sha256Verified
+                  };
+                  syncUpdateReadyBanner();
+                }
+                showToast(
+                  res.status === 'installer_launched'
+                    ? 'Installer gestartet.'
+                    : `Update ${res.tagName} installiert — Neustart …`,
+                  'success'
+                );
+              } else {
+                const msg = (res && res.error) || 'Update konnte nicht installiert werden.';
+                errorBox.textContent = msg;
+                errorBox.classList.remove('hidden');
+                installBtn.disabled = false;
+                laterBtn.disabled = false;
+                showToast(msg, 'error');
+              }
+            } catch (err) {
+              const msg = err.message || 'Update fehlgeschlagen.';
+              errorBox.textContent = msg;
+              errorBox.classList.remove('hidden');
+              installBtn.disabled = false;
+              laterBtn.disabled = false;
+              showToast(msg, 'error');
+            } finally {
+              updateProgressInFlight = false;
+            }
+          });
+        }
+      }
+    });
+  }
+
   async function checkUpdates(interactive = false) {
+    if (state.pendingRelaunchUpdate && interactive) {
+      const p = state.pendingRelaunchUpdate;
+      openModal({
+        title: `Update ${p.tagName || `v${p.version}`} bereit`,
+        bodyHtml: `<p style="margin-top:0">Das Update auf <strong>${escapeHtml(p.tagName || `v${p.version}`)}</strong> wurde bereits installiert${p.sha256Verified ? ' und per SHA-256 verifiziert' : ''}.</p><p style="color:var(--text-muted)">Starte Folio jetzt neu, um die neue Version zu verwenden.</p>`,
+        footerHtml: `<button class="btn" id="up-r-later">Später</button><button class="btn primary" id="up-r-now">Jetzt neu starten</button>`,
+        onMount: (root) => {
+          root.querySelector('#up-r-later').addEventListener('click', closeModal);
+          root.querySelector('#up-r-now').addEventListener('click', () => relaunchUpdatedApp());
+        }
+      });
+      return;
+    }
+
     if (interactive) showToast('Prüfe GitHub Releases …');
     const res = await window.folioAPI.checkUpdates();
     if (res.status === 'updateAvailable') {
       const r = res.release;
-      openModal({
-        title: `Update verfügbar: ${r.title}`,
-        bodyHtml: `
-          <p style="margin-top:0">Aktuelle Version: <strong>v${escapeHtml(state.appVersion)}</strong> → Neu: <strong>${escapeHtml(r.tagName)}</strong></p>
-          <div style="white-space:pre-wrap;background:var(--bg-app);padding:10px;border-radius:8px;font-size:12.5px;max-height:260px;overflow-y:auto">${escapeHtml(r.releaseNotes || 'Keine Release Notes.')}</div>
-        `,
-        footerHtml: `<button class="btn" id="up-later">Später</button><button class="btn primary" id="up-dl">Auf GitHub herunterladen</button>`,
-        onMount: (root) => {
-          root.querySelector('#up-later').addEventListener('click', closeModal);
-          root.querySelector('#up-dl').addEventListener('click', () => {
-            window.folioAPI.openExternal(r.assetDownloadURL || r.htmlURL);
-            closeModal();
-          });
+      const caps = state.updateCapabilities || {};
+      const autoInstallEnabled = state.settings.autoUpdateInstall !== false;
+
+      if (!interactive && caps.canBackgroundInstall && autoInstallEnabled && r.assetDownloadURL && !updateProgressInFlight) {
+        updateProgressInFlight = true;
+        try {
+          const installRes = await window.folioAPI.installUpdate(r, { silent: true, autoRelaunch: false });
+          if (installRes && installRes.status === 'installed') {
+            state.pendingRelaunchUpdate = {
+              version: installRes.version,
+              tagName: installRes.tagName,
+              execPath: installRes.installedPath,
+              sha256Verified: installRes.sha256Verified
+            };
+            updateBannerDismissed = false;
+            syncUpdateReadyBanner();
+            showToast(`Update ${installRes.tagName} automatisch installiert — oben klicken zum Neustart.`, 'success');
+            if (state.activeNav === 'settings') renderContent();
+          }
+        } catch {
+          // fall back silently on background failure
+        } finally {
+          updateProgressInFlight = false;
         }
-      });
+        return;
+      }
+
+      openUpdateModal(r);
     } else if (interactive) {
       if (res.status === 'upToDate') {
         showToast(`Folio v${state.appVersion} ist aktuell.`, 'success');
@@ -1253,6 +1459,11 @@ window.FolioApp = (() => {
     document.getElementById('btn-dismiss-banner').addEventListener('click', () => {
       bannerDismissed = true;
       document.getElementById('experimental-banner').classList.add('hidden');
+    });
+    document.getElementById('btn-update-relaunch').addEventListener('click', () => relaunchUpdatedApp());
+    document.getElementById('btn-dismiss-update-banner').addEventListener('click', () => {
+      updateBannerDismissed = true;
+      document.getElementById('update-ready-banner').classList.add('hidden');
     });
 
     // Global keyboard navigation + HID barcode scanner burst interception
@@ -1384,6 +1595,7 @@ window.FolioApp = (() => {
     selectSeriesSort,
     toggleSeriesSortDirection,
     checkUpdates,
+    relaunchUpdatedApp,
     showToast
   };
 })();

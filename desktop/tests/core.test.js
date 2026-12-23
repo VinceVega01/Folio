@@ -833,3 +833,121 @@ test('autoBackup handles corrupted timestamps gracefully and rotates old backups
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('updater parses checksum assets, verifies SHA-256 (match & mismatch), rewrites .desktop Exec, and swaps AppImage', async () => {
+  const crypto = require('node:crypto');
+
+  // 1. parseLatestReleaseJSON picks matching .sha256 asset URL
+  const releaseJson = {
+    tag_name: 'v1.8.4',
+    name: 'Folio v1.8.4',
+    body: 'Auto-Update Release',
+    html_url: 'https://github.com/VinceVega01/Folio/releases/tag/v1.8.4',
+    assets: [
+      { name: 'Folio-v1.8.4-Linux-x86_64.AppImage', browser_download_url: 'https://example.com/Folio-v1.8.4-Linux-x86_64.AppImage', size: 1000 },
+      { name: 'Folio-v1.8.4-Linux-x86_64.AppImage.sha256', browser_download_url: 'https://example.com/Folio-v1.8.4-Linux-x86_64.AppImage.sha256', size: 110 },
+      { name: 'Folio-v1.8.4-Linux-x86_64.deb', browser_download_url: 'https://example.com/Folio-v1.8.4-Linux-x86_64.deb', size: 900 },
+      { name: 'Folio-v1.8.4-Linux-x86_64.deb.sha256', browser_download_url: 'https://example.com/Folio-v1.8.4-Linux-x86_64.deb.sha256', size: 105 }
+    ]
+  };
+  const parsedAppImage = updater.parseLatestReleaseJSON(releaseJson, 'linux', { linuxPackageType: 'appimage' });
+  assert.equal(parsedAppImage.assetName, 'Folio-v1.8.4-Linux-x86_64.AppImage');
+  assert.equal(parsedAppImage.checksumAssetName, 'Folio-v1.8.4-Linux-x86_64.AppImage.sha256');
+  assert.equal(parsedAppImage.checksumAssetURL, 'https://example.com/Folio-v1.8.4-Linux-x86_64.AppImage.sha256');
+
+  const parsedDeb = updater.parseLatestReleaseJSON(releaseJson, 'linux', { linuxPackageType: 'deb' });
+  assert.equal(parsedDeb.assetName, 'Folio-v1.8.4-Linux-x86_64.deb');
+  assert.equal(parsedDeb.checksumAssetURL, 'https://example.com/Folio-v1.8.4-Linux-x86_64.deb.sha256');
+
+  // 2. SHA-256 parsing & cryptographic file verification (match & mismatch)
+  const samplePayload = Buffer.from('folio-binary-payload-v1.8.4');
+  const expectedHash = crypto.createHash('sha256').update(samplePayload).digest('hex');
+  const wrongHash = '0'.repeat(64);
+  assert.equal(updater.parseSha256Text(`${expectedHash}  Folio-v1.8.4-Linux-x86_64.AppImage\n`, 'Folio-v1.8.4-Linux-x86_64.AppImage'), expectedHash);
+  assert.equal(updater.parseSha256Text(`${wrongHash} *other.bin\n${expectedHash} *Folio-v1.8.4-Linux-x86_64.AppImage\n`, 'Folio-v1.8.4-Linux-x86_64.AppImage'), expectedHash);
+  assert.equal(updater.parseSha256Text('not-a-valid-hash'), null);
+
+  assert.equal(updater.isSafeDownloadURL('https://github.com/VinceVega01/Folio/releases/download/v1.8.4/a.AppImage'), true);
+  assert.equal(updater.isSafeDownloadURL('http://insecure.example/a.AppImage'), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-upd-test-'));
+  try {
+    const toolsDir = path.join(tmpDir, 'Tools');
+    const appsDir = path.join(tmpDir, 'applications');
+    const deskDir = path.join(tmpDir, 'Desktop');
+    fs.mkdirSync(toolsDir, { recursive: true });
+    fs.mkdirSync(appsDir, { recursive: true });
+    fs.mkdirSync(deskDir, { recursive: true });
+
+    const oldAppImage = path.join(toolsDir, 'Folio-v1.8.3-Linux-x86_64.AppImage');
+    const downloadedTmp = path.join(toolsDir, '.folio-update-test.tmp');
+    fs.writeFileSync(oldAppImage, 'old-binary');
+    fs.writeFileSync(downloadedTmp, samplePayload);
+
+    const okCheck = await updater.verifyFileSha256(downloadedTmp, expectedHash);
+    assert.equal(okCheck.ok, true);
+    assert.equal(okCheck.actual, expectedHash);
+
+    const badCheck = await updater.verifyFileSha256(downloadedTmp, wrongHash);
+    assert.equal(badCheck.ok, false);
+
+    // Prepare .desktop files: two pointing to Folio, one unrelated app
+    const folioMenuDesktop = path.join(appsDir, 'folio.desktop');
+    const otherMenuDesktop = path.join(appsDir, 'other.desktop');
+    const folioDeskShortcut = path.join(deskDir, 'Folio.desktop');
+    fs.writeFileSync(folioMenuDesktop, `[Desktop Entry]\nName=Folio\nExec=${oldAppImage} --ozone-platform-hint=auto %U\nType=Application\n`, { mode: 0o755 });
+    fs.writeFileSync(otherMenuDesktop, `[Desktop Entry]\nName=Other\nExec=/usr/bin/other-app %U\nType=Application\n`, { mode: 0o644 });
+    fs.writeFileSync(folioDeskShortcut, `[Desktop Entry]\nName=Folio\nExec="${oldAppImage}" --ozone-platform-hint=auto %U\nType=Application\n`, { mode: 0o755 });
+
+    // 3. Apply versioned AppImage update -> new filename, .desktop Exec updated, old removed, other untouched
+    const applied = updater.applyAppImageUpdate({
+      downloadedTempPath: downloadedTmp,
+      currentAppImagePath: oldAppImage,
+      assetName: 'Folio-v1.8.4-Linux-x86_64.AppImage',
+      desktopSearchDirs: [appsDir, deskDir]
+    });
+
+    const expectedNewPath = path.join(toolsDir, 'Folio-v1.8.4-Linux-x86_64.AppImage');
+    assert.equal(applied.installedPath, expectedNewPath);
+    assert.equal(applied.replacedInPlace, false);
+    assert.equal(fs.existsSync(expectedNewPath), true);
+    assert.equal(fs.existsSync(oldAppImage), false);
+    assert.equal(fs.readFileSync(expectedNewPath).equals(samplePayload), true);
+    assert.equal(applied.updatedDesktopFiles.length, 2);
+
+    const updatedMenuText = fs.readFileSync(folioMenuDesktop, 'utf8');
+    assert.ok(updatedMenuText.includes(`Exec=${expectedNewPath} --ozone-platform-hint=auto %U`));
+    const updatedDeskText = fs.readFileSync(folioDeskShortcut, 'utf8');
+    assert.ok(updatedDeskText.includes(`Exec=${expectedNewPath} --ozone-platform-hint=auto %U`));
+    const untouchedOther = fs.readFileSync(otherMenuDesktop, 'utf8');
+    assert.ok(untouchedOther.includes('Exec=/usr/bin/other-app %U'));
+
+    // 4. Generic AppImage name -> in-place atomic replace
+    const genericPath = path.join(toolsDir, 'Folio.AppImage');
+    const genericTmp = path.join(toolsDir, '.folio-generic.tmp');
+    fs.writeFileSync(genericPath, 'old-generic');
+    fs.writeFileSync(genericTmp, 'new-generic');
+    const inPlace = updater.applyAppImageUpdate({
+      downloadedTempPath: genericTmp,
+      currentAppImagePath: genericPath,
+      assetName: 'Folio-v1.8.4-Linux-x86_64.AppImage',
+      desktopSearchDirs: [appsDir]
+    });
+    assert.equal(inPlace.installedPath, genericPath);
+    assert.equal(inPlace.replacedInPlace, true);
+    assert.equal(fs.readFileSync(genericPath, 'utf8'), 'new-generic');
+
+    // 5. Capabilities detection
+    const capAppImage = updater.getUpdateInstallCapabilities({ platform: 'linux', env: { APPIMAGE: expectedNewPath }, execPath: '/tmp/.mount/folio' });
+    assert.equal(capAppImage.mode, 'linux-appimage');
+    assert.equal(capAppImage.canAutoInstall, true);
+    assert.equal(capAppImage.canBackgroundInstall, true);
+
+    const capDeb = updater.getUpdateInstallCapabilities({ platform: 'linux', env: {}, execPath: '/opt/Folio/folio-desktop' });
+    assert.equal(capDeb.mode, 'linux-deb');
+    assert.equal(capDeb.canAutoInstall, true);
+    assert.equal(capDeb.canBackgroundInstall, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

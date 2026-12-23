@@ -16,6 +16,15 @@ window.FolioViewsSettings = (() => {
 
     const platformLabel = state.platform === 'win32' ? 'Windows' : state.platform === 'linux' ? 'Linux' : state.platform;
     const isExperimental = state.platform === 'win32';
+    const caps = state.updateCapabilities || {};
+    const pendingUpdate = state.pendingRelaunchUpdate || null;
+    const updateModeLabel = caps.mode === 'linux-appimage'
+      ? 'Linux AppImage · Vollautomatisch mit SHA-256-Prüfung'
+      : caps.mode === 'linux-deb'
+        ? 'Linux Systempaket (.deb) · 1-Klick-Update per Passwort-Abfrage'
+        : caps.mode === 'win32-installer'
+          ? 'Windows · 1-Klick-Download mit SHA-256-Prüfung'
+          : 'Manuell über GitHub Releases';
 
     container.innerHTML = `
       <div class="card">
@@ -29,9 +38,17 @@ window.FolioViewsSettings = (() => {
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
           <button class="btn" id="set-open-data">📁 Datenordner öffnen</button>
           <button class="btn" id="set-check-updates">↻ Nach Updates suchen</button>
+          ${pendingUpdate ? `<button class="btn primary" id="set-relaunch-update">✨ Update ${escapeHtml(pendingUpdate.tagName || `v${pendingUpdate.version}`)} — Jetzt neu starten</button>` : ''}
           <button class="btn" id="set-feedback">💬 Feedback senden (Google Forms)</button>
         </div>
-        <div style="margin-top:8px;font-size:12px;color:var(--text-muted)">Datenpfad: <code>${escapeHtml(state.dataDirectory)}</code></div>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">
+          <label style="display:flex;align-items:center;gap:8px">
+            <input type="checkbox" id="set-auto-update" ${s.autoUpdateInstall !== false ? 'checked' : ''}>
+            AppImage-Updates automatisch im Hintergrund installieren (inkl. SHA-256-Verifikation)
+          </label>
+          <div style="font-size:12px;color:var(--text-muted)">Update-Modus: <strong>${escapeHtml(updateModeLabel)}</strong></div>
+          <div style="font-size:12px;color:var(--text-muted)">Datenpfad: <code>${escapeHtml(state.dataDirectory)}</code></div>
+        </div>
       </div>
 
       <div class="card">
@@ -155,6 +172,11 @@ window.FolioViewsSettings = (() => {
       }
     });
     container.querySelector('#set-check-updates').addEventListener('click', () => window.FolioApp.checkUpdates(true));
+    const relaunchBtn = container.querySelector('#set-relaunch-update');
+    if (relaunchBtn) {
+      relaunchBtn.addEventListener('click', () => window.FolioApp.relaunchUpdatedApp());
+    }
+    container.querySelector('#set-auto-update').addEventListener('change', (e) => window.FolioApp.updateSetting('autoUpdateInstall', e.target.checked));
     container.querySelector('#set-feedback').addEventListener('click', () => window.folioAPI.openExternal(state.constants.FEEDBACK_URL));
 
     container.querySelector('#set-inc-dup').addEventListener('change', (e) => window.FolioApp.updateSetting('incrementOnDuplicate', e.target.checked));

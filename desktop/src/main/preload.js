@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('folioAPI', {
   openExternal: (url) => ipcRenderer.invoke('folio:open-external', url),
   openDataDir: () => ipcRenderer.invoke('folio:open-data-dir'),
   checkUpdates: () => ipcRenderer.invoke('folio:check-updates'),
+  installUpdate: (release, options) => ipcRenderer.invoke('folio:install-update', { release, options }),
+  relaunchUpdated: () => ipcRenderer.invoke('folio:relaunch-updated'),
   getMissingVolumesText: () => ipcRenderer.invoke('folio:missing-volumes-text'),
   onBatchProgress: (cb) => {
     const handler = (_, data) => cb(data);
@@ -44,5 +46,10 @@ contextBridge.exposeInMainWorld('folioAPI', {
     const handler = () => cb();
     ipcRenderer.on('folio:state-changed', handler);
     return () => ipcRenderer.removeListener('folio:state-changed', handler);
+  },
+  onUpdateProgress: (cb) => {
+    const handler = (_, data) => cb(data);
+    ipcRenderer.on('folio:update-progress', handler);
+    return () => ipcRenderer.removeListener('folio:update-progress', handler);
   }
 });

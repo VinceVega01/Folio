@@ -1,6 +1,8 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu, protocol, net, screen, nativeTheme } = require('electron');
 const { pathToFileURL } = require('url');
 
@@ -19,6 +21,8 @@ let mainWindow = null;
 let db = null;
 let autoBackupDebounceTimer = null;
 let windowStateSaveTimer = null;
+let activeUpdatePromise = null;
+let pendingRelaunchUpdate = null;
 
 if (process.platform === 'linux') {
   if (!app.commandLine.hasSwitch('ozone-platform') && !app.commandLine.hasSwitch('ozone-platform-hint')) {
@@ -69,6 +73,242 @@ function getDefaultDocumentsDir() {
 function broadcastStateChanged() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('folio:state-changed');
+  }
+}
+
+function sendUpdateProgress(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('folio:update-progress', payload);
+  }
+}
+
+function runExecFile(cmd, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, options, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+function relaunchIntoExecutable(execPath) {
+  const args = process.platform === 'linux' ? ['--ozone-platform-hint=auto'] : [];
+  if (execPath) {
+    app.relaunch({ execPath, args });
+  } else {
+    app.relaunch({ args });
+  }
+  app.exit(0);
+}
+
+async function performUpdateInstall(release, options = {}) {
+  const silent = Boolean(options.silent);
+  const autoRelaunch = Boolean(options.autoRelaunch);
+  const caps = updater.getUpdateInstallCapabilities();
+
+  if (!release || !release.assetDownloadURL || !release.assetName) {
+    return { status: 'failed', error: 'Keine passende Update-Datei im GitHub-Release gefunden.' };
+  }
+  if (!caps.canAutoInstall) {
+    return { status: 'failed', error: 'Automatische Installation wird in dieser Umgebung nicht unterstützt.' };
+  }
+  if (silent && !caps.canBackgroundInstall) {
+    return { status: 'skipped', reason: 'background_not_supported' };
+  }
+
+  const userAgent = `Folio/${pkg.version} (${process.platform})`;
+  let tempDownloadPath = '';
+
+  try {
+    if (caps.mode === 'linux-appimage') {
+      const dir = path.dirname(caps.currentAppImagePath);
+      tempDownloadPath = path.join(dir, `.folio-update-${process.pid}-${Date.now()}.tmp`);
+    } else {
+      const safeName = path.basename(release.assetName) || `folio-update-${Date.now()}`;
+      tempDownloadPath = path.join(os.tmpdir(), safeName);
+    }
+
+    sendUpdateProgress({
+      stage: 'downloading',
+      version: release.version,
+      percent: 0,
+      receivedBytes: 0,
+      totalBytes: Number(release.assetSizeBytes) || 0,
+      silent
+    });
+
+    const dl = await updater.downloadFileWithProgress({
+      url: release.assetDownloadURL,
+      destPath: tempDownloadPath,
+      userAgent,
+      onProgress: (p) => {
+        sendUpdateProgress({
+          stage: 'downloading',
+          version: release.version,
+          percent: p.percent,
+          receivedBytes: p.receivedBytes,
+          totalBytes: p.totalBytes || Number(release.assetSizeBytes) || 0,
+          silent
+        });
+      }
+    });
+
+    let sha256Verified = false;
+    if (release.checksumAssetURL) {
+      sendUpdateProgress({ stage: 'verifying', version: release.version, percent: 100, silent });
+      const expectedSha = await updater.fetchExpectedSha256(release.checksumAssetURL, release.assetName, userAgent);
+      if (dl.sha256 !== expectedSha) {
+        try { if (fs.existsSync(tempDownloadPath)) fs.unlinkSync(tempDownloadPath); } catch { /* ignore */ }
+        const msg = 'SHA-256-Prüfsumme stimmt nicht überein! Update wurde aus Sicherheitsgründen abgebrochen.';
+        sendUpdateProgress({ stage: 'error', version: release.version, message: msg, silent });
+        return { status: 'failed', error: msg };
+      }
+      sha256Verified = true;
+    }
+
+    sendUpdateProgress({ stage: 'installing', version: release.version, percent: 100, silent });
+
+    if (caps.mode === 'linux-appimage') {
+      const desktopSearchDirs = [
+        path.join(app.getPath('home'), '.local', 'share', 'applications')
+      ];
+      try {
+        const desktopDir = app.getPath('desktop');
+        if (desktopDir) desktopSearchDirs.push(desktopDir);
+      } catch {
+        // ignore missing desktop dir
+      }
+
+      const applied = updater.applyAppImageUpdate({
+        downloadedTempPath: tempDownloadPath,
+        currentAppImagePath: caps.currentAppImagePath,
+        assetName: release.assetName,
+        desktopSearchDirs
+      });
+
+      if (applied.updatedDesktopFiles.length > 0) {
+        runExecFile('update-desktop-database', [path.join(app.getPath('home'), '.local', 'share', 'applications')]).catch(() => {});
+      }
+
+      pendingRelaunchUpdate = {
+        version: release.version,
+        tagName: release.tagName,
+        execPath: applied.installedPath,
+        sha256Verified
+      };
+
+      sendUpdateProgress({
+        stage: 'ready',
+        version: release.version,
+        tagName: release.tagName,
+        sha256Verified,
+        silent
+      });
+
+      if (autoRelaunch) {
+        setTimeout(() => relaunchIntoExecutable(applied.installedPath), 250);
+      }
+
+      return {
+        status: 'installed',
+        mode: caps.mode,
+        version: release.version,
+        tagName: release.tagName,
+        installedPath: applied.installedPath,
+        updatedDesktopFiles: applied.updatedDesktopFiles,
+        sha256Verified,
+        relaunching: autoRelaunch
+      };
+    }
+
+    if (caps.mode === 'linux-deb') {
+      try {
+        await runExecFile('pkexec', ['apt-get', 'install', '-y', '--allow-downgrades', tempDownloadPath], {
+          timeout: 300000
+        });
+      } catch (err) {
+        const cancelled = err.code === 126 || err.code === 127;
+        const msg = cancelled
+          ? 'System-Installation abgebrochen oder keine Berechtigung.'
+          : `Paketinstallation fehlgeschlagen: ${(err.stderr || err.message || '').trim().slice(0, 220)}`;
+        sendUpdateProgress({ stage: 'error', version: release.version, message: msg, silent });
+        return { status: 'failed', error: msg };
+      } finally {
+        try { if (fs.existsSync(tempDownloadPath)) fs.unlinkSync(tempDownloadPath); } catch { /* ignore */ }
+      }
+
+      const debExec = fs.existsSync('/opt/Folio/folio-desktop') ? '/opt/Folio/folio-desktop' : process.execPath;
+      pendingRelaunchUpdate = {
+        version: release.version,
+        tagName: release.tagName,
+        execPath: debExec,
+        sha256Verified
+      };
+
+      sendUpdateProgress({
+        stage: 'ready',
+        version: release.version,
+        tagName: release.tagName,
+        sha256Verified,
+        silent
+      });
+
+      if (autoRelaunch) {
+        setTimeout(() => relaunchIntoExecutable(debExec), 250);
+      }
+
+      return {
+        status: 'installed',
+        mode: caps.mode,
+        version: release.version,
+        tagName: release.tagName,
+        installedPath: debExec,
+        sha256Verified,
+        relaunching: autoRelaunch
+      };
+    }
+
+    if (caps.mode === 'win32-installer') {
+      const openErr = await shell.openPath(tempDownloadPath);
+      if (openErr) {
+        const msg = `Installer konnte nicht gestartet werden: ${openErr}`;
+        sendUpdateProgress({ stage: 'error', version: release.version, message: msg, silent });
+        return { status: 'failed', error: msg };
+      }
+      sendUpdateProgress({
+        stage: 'ready',
+        version: release.version,
+        tagName: release.tagName,
+        sha256Verified,
+        silent
+      });
+      if (autoRelaunch) {
+        setTimeout(() => app.quit(), 400);
+      }
+      return {
+        status: 'installer_launched',
+        mode: caps.mode,
+        version: release.version,
+        tagName: release.tagName,
+        installedPath: tempDownloadPath,
+        sha256Verified,
+        relaunching: autoRelaunch
+      };
+    }
+
+    return { status: 'failed', error: 'Unbekannter Update-Modus.' };
+  } catch (err) {
+    if (tempDownloadPath) {
+      try { if (fs.existsSync(tempDownloadPath)) fs.unlinkSync(tempDownloadPath); } catch { /* ignore */ }
+    }
+    const msg = err.message || 'Update fehlgeschlagen.';
+    sendUpdateProgress({ stage: 'error', version: release.version, message: msg, silent });
+    return { status: 'failed', error: msg };
   }
 }
 
@@ -298,6 +538,8 @@ function getAllStatePayload() {
     platform: process.platform,
     arch: process.arch,
     dataDirectory: db.appSupportDirectory,
+    updateCapabilities: updater.getUpdateInstallCapabilities(),
+    pendingRelaunchUpdate,
     books,
     seriesMeta,
     categories,
@@ -886,6 +1128,23 @@ function registerIPC() {
   ipcMain.handle('folio:check-updates', async () => {
     const linuxPackageType = process.platform === 'linux' ? updater.detectLinuxPackageType() : undefined;
     return updater.checkLatestRelease(pkg.version, process.platform, { linuxPackageType });
+  });
+
+  ipcMain.handle('folio:install-update', async (_, { release, options } = {}) => {
+    if (activeUpdatePromise) {
+      return activeUpdatePromise;
+    }
+    activeUpdatePromise = performUpdateInstall(release, options || {}).finally(() => {
+      activeUpdatePromise = null;
+    });
+    return activeUpdatePromise;
+  });
+
+  ipcMain.handle('folio:relaunch-updated', () => {
+    if (!pendingRelaunchUpdate) return false;
+    const targetExec = pendingRelaunchUpdate.execPath;
+    setTimeout(() => relaunchIntoExecutable(targetExec), 150);
+    return true;
   });
 
   ipcMain.handle('folio:missing-volumes-text', () => {
