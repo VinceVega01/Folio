@@ -51,6 +51,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -96,6 +97,7 @@ jobs:
       - name: Upload macOS assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -151,6 +153,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -212,6 +215,7 @@ jobs:
         working-directory: desktop/dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -247,6 +251,7 @@ jobs:
       - name: Verify macOS asset & publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
           MACOS_RESULT: ${{ needs.release-macos.result }}
@@ -254,6 +259,6 @@ jobs:
         run: |
           if [[ "${MACOS_RESULT}" == "success" || "${MACOS_PREUPLOADED}" == "true" ]]; then
             ASSET_NAME="Folio-v${VERSION}-macOS-arm64.zip"
-            gh release view "${TAG}" --json assets --jq '.assets[].name' | grep -Fx "${ASSET_NAME}"
+            gh release view "${TAG}" --repo "${GH_REPO}" --json assets --jq '.assets[].name' | grep -Fx "${ASSET_NAME}"
           fi
-          gh release edit "${TAG}" --draft=false
+          gh release edit "${TAG}" --repo "${GH_REPO}" --draft=false
