@@ -118,6 +118,34 @@ public struct SeriesGroup: Identifiable, Hashable {
     public var latestAddedAt: Date {
         books.map(\.addedAt).max() ?? .distantPast
     }
+
+    public func missingGapEntries() -> [MissingVolumeEntry] {
+        missingInRange.map { vol in
+            MissingVolumeEntry(
+                seriesKey: key,
+                seriesName: name,
+                categoryID: dominantCategoryID,
+                bookType: dominantType,
+                author: primaryAuthor,
+                volumeNumber: vol,
+                isGapBetweenOwned: true
+            )
+        }
+    }
+
+    public func missingTrailingEntries() -> [MissingVolumeEntry] {
+        missingAfterHighest.map { vol in
+            MissingVolumeEntry(
+                seriesKey: key,
+                seriesName: name,
+                categoryID: dominantCategoryID,
+                bookType: dominantType,
+                author: primaryAuthor,
+                volumeNumber: vol,
+                isGapBetweenOwned: false
+            )
+        }
+    }
 }
 
 public struct MissingVolumeEntry: Identifiable, Hashable {

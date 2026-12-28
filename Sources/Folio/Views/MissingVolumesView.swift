@@ -3,6 +3,7 @@ import SwiftUI
 struct MissingVolumesView: View {
     @ObservedObject var vm: LibraryViewModel
     @State private var showTrailingVolumes: Bool = true
+    @State private var expandedSeriesKeys: Set<String> = []
 
     var body: some View {
         let missingGroups = vm.seriesGroups.filter { group in
@@ -91,29 +92,90 @@ struct MissingVolumesView: View {
             } else {
                 List {
                     ForEach(missingGroups) { group in
-                        MissingSeriesSectionView(
-                            group: group,
-                            category: vm.category(for: group.dominantCategoryID),
-                            showTrailing: showTrailingVolumes,
-                            preferredStore: vm.preferredBookStore,
-                            resolvingIDs: vm.resolvingOrderVolumeIDs,
-                            resolvedISBNs: vm.resolvedMissingISBNs,
-                            onOrderVolume: { vol, store in
-                                vm.openOrderPage(for: group, volumeNumber: vol, store: store)
-                            },
-                            onAddVolume: { vol, isGap in
-                                let entry = MissingVolumeEntry(
-                                    seriesKey: group.key,
-                                    seriesName: group.name,
-                                    categoryID: group.dominantCategoryID,
-                                    bookType: group.dominantType,
-                                    author: group.primaryAuthor,
-                                    volumeNumber: vol,
-                                    isGapBetweenOwned: isGap
+                        let shownMissing = showTrailingVolumes ? group.allMissingVolumes : group.missingInRange
+                        let gapEntries = group.missingGapEntries()
+                        let trailingEntries = group.missingTrailingEntries()
+                        let isExpanded = expandedSeriesKeys.contains(group.key)
+
+                        Section {
+                            // 1. Always list every true gap in red
+                            ForEach(gapEntries) { entry in
+                                MissingVolumeRowView(
+                                    group: group,
+                                    entry: entry,
+                                    preferredStore: vm.preferredBookStore,
+                                    resolvingIDs: vm.resolvingOrderVolumeIDs,
+                                    resolvedISBNs: vm.resolvedMissingISBNs,
+                                    onOrderVolume: { vol, store in
+                                        vm.openOrderPage(for: group, volumeNumber: vol, store: store)
+                                    },
+                                    onAddVolume: { entry in
+                                        vm.createMissingVolumePlaceholder(entry: entry)
+                                    }
                                 )
-                                vm.createMissingVolumePlaceholder(entry: entry)
                             }
-                        )
+
+                            // 2. Trailing volumes after highest owned
+                            if showTrailingVolumes && !trailingEntries.isEmpty {
+                                if trailingEntries.count <= 10 || isExpanded {
+                                    ForEach(trailingEntries) { entry in
+                                        MissingVolumeRowView(
+                                            group: group,
+                                            entry: entry,
+                                            preferredStore: vm.preferredBookStore,
+                                            resolvingIDs: vm.resolvingOrderVolumeIDs,
+                                            resolvedISBNs: vm.resolvedMissingISBNs,
+                                            onOrderVolume: { vol, store in
+                                                vm.openOrderPage(for: group, volumeNumber: vol, store: store)
+                                            },
+                                            onAddVolume: { entry in
+                                                vm.createMissingVolumePlaceholder(entry: entry)
+                                            }
+                                        )
+                                    }
+                                    if trailingEntries.count > 10 {
+                                        Button("Folgebände wieder kompakt zusammenfassen") {
+                                            expandedSeriesKeys.remove(group.key)
+                                        }
+                                        .buttonStyle(.link)
+                                        .font(.caption)
+                                        .id("\(group.key)#collapse")
+                                    }
+                                } else {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "plus.circle.fill")
+                                            .foregroundStyle(.orange)
+                                            .font(.system(size: 14))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("\(group.name) – Band \(ExportService.formatVolumeRanges(group.missingAfterHighest))")
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                            Text("\(group.missingAfterHighest.count) weitere erschienene Folgebände (bis Band \(group.expectedTotalVolumes ?? group.targetVolumeCount))")
+                                                .font(.system(size: 11.5))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Button("Alle einzeln anzeigen") {
+                                            expandedSeriesKeys.insert(group.key)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .id("\(group.key)#summary")
+                                }
+                            }
+                        } header: {
+                            HStack(spacing: 8) {
+                                Text(group.name)
+                                    .font(.headline)
+                                CategoryBadge(category: vm.category(for: group.dominantCategoryID), compact: true)
+                                Spacer()
+                                Text("Fehlend: Bd. \(ExportService.formatVolumeRanges(shownMissing))")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(group.missingInRange.isEmpty ? .orange : .red)
+                            }
+                        }
+                        .id(group.key)
                     }
                 }
                 .listStyle(.inset)
@@ -124,77 +186,19 @@ struct MissingVolumesView: View {
     }
 }
 
-private struct MissingSeriesSectionView: View {
+private struct MissingVolumeRowView: View {
     let group: SeriesGroup
-    let category: BookCategory
-    let showTrailing: Bool
+    let entry: MissingVolumeEntry
     let preferredStore: BookOrderStore
     let resolvingIDs: Set<String>
     let resolvedISBNs: [String: String]
     let onOrderVolume: (Int, BookOrderStore) -> Void
-    let onAddVolume: (Int, Bool) -> Void
-
-    @State private var expandManyTrailing = false
+    let onAddVolume: (MissingVolumeEntry) -> Void
 
     var body: some View {
-        let shownMissing = showTrailing ? group.allMissingVolumes : group.missingInRange
-
-        Section {
-            // 1. Always list every true gap in red
-            ForEach(group.missingInRange, id: \.self) { vol in
-                missingRow(vol: vol, isGap: true)
-            }
-
-            // 2. Trailing volumes after highest owned
-            if showTrailing && !group.missingAfterHighest.isEmpty {
-                if group.missingAfterHighest.count <= 10 || expandManyTrailing {
-                    ForEach(group.missingAfterHighest, id: \.self) { vol in
-                        missingRow(vol: vol, isGap: false)
-                    }
-                    if group.missingAfterHighest.count > 10 {
-                        Button("Folgebände wieder kompakt zusammenfassen") {
-                            expandManyTrailing = false
-                        }
-                        .buttonStyle(.link)
-                        .font(.caption)
-                    }
-                } else {
-                    HStack(spacing: 12) {
-                        Image(systemName: "plus.circle.fill")
-                            .foregroundStyle(.orange)
-                            .font(.system(size: 14))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(group.name) – Band \(ExportService.formatVolumeRanges(group.missingAfterHighest))")
-                                .font(.system(size: 13.5, weight: .semibold))
-                            Text("\(group.missingAfterHighest.count) weitere erschienene Folgebände (bis Band \(group.expectedTotalVolumes ?? group.targetVolumeCount))")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Alle einzeln anzeigen") {
-                            expandManyTrailing = true
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 3)
-                }
-            }
-        } header: {
-            HStack(spacing: 8) {
-                Text(group.name)
-                    .font(.headline)
-                CategoryBadge(category: category, compact: true)
-                Spacer()
-                Text("Fehlend: Bd. \(ExportService.formatVolumeRanges(shownMissing))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(group.missingInRange.isEmpty ? .orange : .red)
-            }
-        }
-    }
-
-    private func missingRow(vol: Int, isGap: Bool) -> some View {
-        let entryKey = "\(group.key)#\(vol)"
+        let vol = entry.volumeNumber
+        let isGap = entry.isGapBetweenOwned
+        let entryKey = entry.id
         let isResolving = resolvingIDs.contains(entryKey)
         let resolvedISBN = resolvedISBNs[entryKey]
         let fallbackQuery = BookOrderService.fallbackSearchQuery(
@@ -204,7 +208,7 @@ private struct MissingSeriesSectionView: View {
             bookType: group.dominantType
         )
 
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             Image(systemName: isGap ? "exclamationmark.triangle.fill" : "plus.circle.fill")
                 .foregroundStyle(isGap ? .red : .orange)
                 .font(.system(size: 14))
@@ -291,7 +295,7 @@ private struct MissingSeriesSectionView: View {
             }
 
             Button("Manuell eintragen") {
-                onAddVolume(vol, isGap)
+                onAddVolume(entry)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -320,7 +324,7 @@ private struct MissingSeriesSectionView: View {
                 }
             }
             Button {
-                onAddVolume(vol, isGap)
+                onAddVolume(entry)
             } label: {
                 Label("Manuell eintragen …", systemImage: "square.and.pencil")
             }

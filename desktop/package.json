@@ -2,7 +2,7 @@
   "name": "folio-desktop",
   "productName": "Folio",
   "desktopName": "folio.desktop",
-  "version": "1.8.4",
+  "version": "1.8.5",
   "description": "Folio — Bücher- & Manga-Verwaltung (Desktop-Version für Linux & Windows)",
   "homepage": "https://github.com/VinceVega01/Folio",
   "license": "MIT",

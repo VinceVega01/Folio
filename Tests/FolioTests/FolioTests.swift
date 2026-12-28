@@ -2100,4 +2100,58 @@ final class FolioTests: XCTestCase {
         XCTAssertEqual(SeriesSorter.sort(groups, by: .author, direction: .descending, categoryLookup: catLookup).map(\.name), ["Alpha", "Beta", "Gamma"])
         XCTAssertEqual(SeriesSorter.sort(groups, by: .category, direction: .ascending, categoryLookup: catLookup).map(\.name), ["Gamma", "Beta", "Alpha"])
     }
+
+    func testMissingVolumeEntriesHaveGloballyUniqueIDsAcrossSeries() {
+        let books: [Book] = [
+            // Chivalry of a failed knight: owned 1-2, total 11 -> trailing 3-11
+            Book(isbn: "9780000000001", title: "Chivalry of a failed knight", bookType: .manga, seriesName: "Chivalry of a failed knight", volumeNumber: 1),
+            Book(isbn: "9780000000002", title: "Chivalry of a failed knight", bookType: .manga, seriesName: "Chivalry of a failed knight", volumeNumber: 2),
+            // Unverschämt verliebt: owned 2, total 7 -> gap 1, trailing 3-7
+            Book(isbn: "9780000000003", title: "Unverschämt verliebt", bookType: .manga, seriesName: "Unverschämt verliebt", volumeNumber: 2),
+            // Sasaki & Miyano: owned 1, total 10 -> trailing 2-10
+            Book(isbn: "9780000000004", title: "Sasaki & Miyano", bookType: .manga, seriesName: "Sasaki & Miyano", volumeNumber: 1),
+            // Short cake cake: owned 1,2,3,5,6,7,8,10, total 12 -> gaps 4,9; trailing 11,12
+            Book(isbn: "9780000000005", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 1),
+            Book(isbn: "9780000000006", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 2),
+            Book(isbn: "9780000000007", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 3),
+            Book(isbn: "9780000000008", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 5),
+            Book(isbn: "9780000000009", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 6),
+            Book(isbn: "9780000000010", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 7),
+            Book(isbn: "9780000000011", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 8),
+            Book(isbn: "9780000000012", title: "Short cake cake", bookType: .manga, seriesName: "Short cake cake", volumeNumber: 10)
+        ]
+
+        let metaMap: [String: SeriesMeta] = [
+            VolumeParser.seriesKey(for: "Chivalry of a failed knight"): SeriesMeta(seriesKey: VolumeParser.seriesKey(for: "Chivalry of a failed knight"), displayName: "Chivalry of a failed knight", expectedTotalVolumes: 11),
+            VolumeParser.seriesKey(for: "Unverschämt verliebt"): SeriesMeta(seriesKey: VolumeParser.seriesKey(for: "Unverschämt verliebt"), displayName: "Unverschämt verliebt", expectedTotalVolumes: 7),
+            VolumeParser.seriesKey(for: "Sasaki & Miyano"): SeriesMeta(seriesKey: VolumeParser.seriesKey(for: "Sasaki & Miyano"), displayName: "Sasaki & Miyano", expectedTotalVolumes: 10),
+            VolumeParser.seriesKey(for: "Short cake cake"): SeriesMeta(seriesKey: VolumeParser.seriesKey(for: "Short cake cake"), displayName: "Short cake cake", expectedTotalVolumes: 12)
+        ]
+
+        let groups = SeriesAnalyzer.analyze(books: books, seriesMetaMap: metaMap)
+        XCTAssertEqual(groups.count, 4)
+
+        var allEntries: [MissingVolumeEntry] = []
+        for group in groups {
+            let gaps = group.missingGapEntries()
+            let trailing = group.missingTrailingEntries()
+
+            XCTAssertTrue(gaps.allSatisfy { $0.seriesKey == group.key && $0.seriesName == group.name && $0.isGapBetweenOwned })
+            XCTAssertTrue(trailing.allSatisfy { $0.seriesKey == group.key && $0.seriesName == group.name && !$0.isGapBetweenOwned })
+            XCTAssertEqual(gaps.map(\.volumeNumber), group.missingInRange)
+            XCTAssertEqual(trailing.map(\.volumeNumber), group.missingAfterHighest)
+
+            allEntries.append(contentsOf: gaps)
+            allEntries.append(contentsOf: trailing)
+        }
+
+        // Total missing: 9 (Chivalry) + 6 (Unverschämt) + 9 (Sasaki) + 4 (Short cake cake) = 28
+        XCTAssertEqual(allEntries.count, 28)
+        // Every entry ID must be globally unique even though volume numbers 3-11 overlap across series
+        XCTAssertEqual(Set(allEntries.map(\.id)).count, allEntries.count)
+
+        let shortCake = try? XCTUnwrap(groups.first(where: { $0.name == "Short cake cake" }))
+        XCTAssertEqual(shortCake?.missingGapEntries().map(\.volumeNumber), [4, 9])
+        XCTAssertEqual(shortCake?.missingTrailingEntries().map(\.volumeNumber), [11, 12])
+    }
 }
